@@ -337,6 +337,12 @@ Each phase ends with something you can run with `docker compose up -d` and test 
 ### Small changes after Phase 9 (26 Nov 2026, team feedback)
 - [x] Templates: "⋯" menu on each row (Edit / Duplicate / Delete) and a Duplicate button on the edit page; the copy is named "Copy of …", so the original never has to be edited
 - [x] Test emails use the real subject (no "[TEST A]" prefix), so a test looks exactly like what leads receive
+- [x] Template editor: preview lead picker with search, changes without reloading (unsaved text stays); New template keeps the chosen lead; preview panel sits beside the editor again
+- [x] Merge fields: grouped bar with lead fields, custom fields from imports, and an "Other field" box; warnings for unknown field names (typos) and broken brackets like `{first_name}`
+- [x] Warning (template preview + admin/manager dashboard) when `BASE_URL` points to localhost, because unsubscribe links would not work
+- [x] New campaign: unused follow-ups hidden behind "+ Add a follow-up", chosen template's subject with an open link, "+ New template" link, timezone suggestions
+- [x] Own email preferences on My account (migration 0012 `users.signature`, `users.test_email`): signature pre-filled in the Replies box (a reply that is only the signature is refused), test emails go to the user's own address; preview `{{sender_name}}` uses a real sender's name
+- [x] Managers can open and save Settings (footer, sending limits, auto-pause); Senders and Users stay admin-only
 
 ---
 

@@ -1,4 +1,4 @@
-"""My account: every user (any role) can change their own name and password."""
+"""My account: every user (any role) can change their own name, email preferences and password."""
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
@@ -8,6 +8,7 @@ from app.auth import current_user, hash_password, login_session, password_proble
 from app.db import get_db
 from app.models import User
 from app.services.audit import audit
+from app.services.suppression import parse_value
 from app.ui import flash, render
 
 router = APIRouter(prefix="/account", dependencies=[Depends(verify_csrf)])
@@ -27,6 +28,23 @@ def change_name(request: Request, name: str = Form(""), db: Session = Depends(ge
     user.name = name[:120]
     db.commit()
     flash(request, "Name saved.")
+    return RedirectResponse("/account", status_code=303)
+
+
+@router.post("/preferences")
+def save_preferences(request: Request, signature: str = Form(""), test_email: str = Form(""),
+                     db: Session = Depends(get_db), user: User = Depends(current_user)):
+    test_email = test_email.strip()
+    if test_email:
+        parsed = parse_value(test_email)
+        if parsed is None or parsed[1] != "email":
+            return render(request, "account.html", 400, prefs_error="The test email address is not valid.",
+                          form_signature=signature, form_test_email=test_email)
+        test_email = parsed[0]
+    user.signature = "\n".join(line.rstrip() for line in signature.strip().splitlines())[:1000]
+    user.test_email = test_email
+    db.commit()
+    flash(request, "Email preferences saved.")
     return RedirectResponse("/account", status_code=303)
 
 

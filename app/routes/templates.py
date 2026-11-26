@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth import require_role, verify_csrf
@@ -11,9 +11,9 @@ from app.models import Lead, ReplySnippet, Sender, SequenceStep, Template, User,
 from app.services.audit import audit
 from app.services.crypto import unsubscribe_url
 from app.services.providers import SendError, provider_for
-from app.services.render import SAMPLE_LEAD, compose, lead_values, lint, render_content
+from app.services.render import LEAD_FIELDS, SAMPLE_LEAD, compose, field_problems, lead_values, lint, render_content
 from app.services.suppression import parse_value
-from app.ui import flash, render
+from app.ui import flash, local_links, render
 
 router = APIRouter(prefix="/templates", dependencies=[Depends(verify_csrf)])
 managers = require_role("admin", "manager")
@@ -35,18 +35,44 @@ def preview_lead(db: Session, lead_id: str):
     return lead if lead is not None else SAMPLE_LEAD
 
 
+def custom_fields(db: Session) -> list[str]:
+    """Names of the custom fields imports have stored (leads.custom keys), for the merge-field chips."""
+    return sorted(db.scalars(select(func.jsonb_object_keys(Lead.custom)).distinct()))
+
+
 def build_preview(db: Session, subjects: list[str], body_text: str, body_html: str, lead_id: str) -> dict:
     s = get_app_settings(db)
     lead = preview_lead(db, lead_id)
-    values = lead_values(lead, "Vikas Yadav")
+    sender = db.scalar(select(Sender).where(Sender.status == "active").order_by(Sender.id).limit(1))
+    values = lead_values(lead, sender.from_name if sender else "")
     email = lead.email if isinstance(lead, Lead) else lead["email"]
     previews = [
         render_content(subj, body_text, body_html, values, s.company_name, s.postal_address, unsubscribe_url(email))
         for subj in (subjects or [""])
     ]
-    return {"previews": previews, "warnings": lint(subjects, body_text, body_html),
+    known = set(LEAD_FIELDS) | set(custom_fields(db))
+    return {"previews": previews,
+            "warnings": field_problems(subjects + [body_text, body_html], known) + lint(subjects, body_text, body_html),
             "missing": sorted({m for p in previews for m in p["missing"]}),
-            "no_address": not s.postal_address.strip()}
+            "no_address": not s.postal_address.strip(), "local_links": local_links()}
+
+
+def lead_label(lead: Lead) -> str:
+    name = " ".join(p for p in (lead.first_name, lead.last_name) if p) or lead.email
+    return " · ".join(p for p in (name, lead.company, lead.email if name != lead.email else "") if p)
+
+
+def lead_choices(db: Session, q: str = "", selected: str = "") -> list[tuple[int, str]]:
+    """Leads for the preview picker: the latest 50, or those matching `q`; the selected one is always kept."""
+    stmt = select(Lead).order_by(Lead.id.desc()).limit(50)
+    if q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(or_(Lead.first_name.ilike(like), Lead.last_name.ilike(like), Lead.company.ilike(like),
+                              Lead.email.ilike(like)))
+    leads = list(db.scalars(stmt))
+    if selected.isdigit() and all(l.id != int(selected) for l in leads) and (chosen := db.get(Lead, int(selected))):
+        leads.insert(0, chosen)
+    return [(l.id, lead_label(l)) for l in leads]
 
 
 def editor_context(db: Session, t: Template | None, lead_id: str = "") -> dict:
@@ -54,7 +80,9 @@ def editor_context(db: Session, t: Template | None, lead_id: str = "") -> dict:
     return {
         "t": t,
         "subjects": subjects + [""] * (3 - len(subjects)),
-        "leads": db.scalars(select(Lead).order_by(Lead.id.desc()).limit(100)).all(),
+        "lead_options": lead_choices(db, selected=lead_id),
+        "lead_total": db.scalar(select(func.count(Lead.id))) or 0,
+        "custom_fields": custom_fields(db),
         "senders": db.scalars(select(Sender).where(Sender.status != "disabled").order_by(Sender.from_email)).all(),
         "lead_id": lead_id,
         **build_preview(db, subjects, t.body_text if t else "", t.body_html if t else "", lead_id),
@@ -69,8 +97,8 @@ def list_templates(request: Request, db: Session = Depends(get_db), user: User =
 
 
 @router.get("/new")
-def new_template(request: Request, db: Session = Depends(get_db), user: User = Depends(managers)):
-    return render(request, "templates/edit.html", **editor_context(db, None))
+def new_template(request: Request, lead_id: str = "", db: Session = Depends(get_db), user: User = Depends(managers)):
+    return render(request, "templates/edit.html", **editor_context(db, None, lead_id))
 
 
 @router.post("")
@@ -114,6 +142,14 @@ def live_preview(
     """HTMX: re-render the preview panel from the editor's current (unsaved) fields."""
     subjects = clean_subjects(subject_a, subject_b, subject_c)
     return render(request, "templates/_preview.html", **build_preview(db, subjects, body_text, body_html, lead_id))
+
+
+@router.get("/lead-options")
+def lead_options(request: Request, q: str = "", lead_id: str = "", db: Session = Depends(get_db),
+                 user: User = Depends(managers)):
+    """HTMX: the preview picker's options for a search."""
+    return render(request, "templates/_lead_options.html", lead_options=lead_choices(db, q, lead_id), lead_id=lead_id,
+                  searching=bool(q.strip()))
 
 
 # Ready-made replies. Declared before "/{template_id}" so these paths are not read as a template id.

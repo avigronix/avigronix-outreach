@@ -14,11 +14,11 @@ from app.services.backup import local_backups
 from app.ui import flash, render
 
 router = APIRouter(prefix="/settings", dependencies=[Depends(verify_csrf)])
-admin_only = require_role("admin")
+managers = require_role("admin", "manager")
 
 
 @router.get("")
-def settings_page(request: Request, db: Session = Depends(get_db), admin: User = Depends(admin_only)):
+def settings_page(request: Request, db: Session = Depends(get_db), user: User = Depends(managers)):
     logs = db.execute(
         select(AuditLog, User.email)
         .outerjoin(User, User.id == AuditLog.user_id)
@@ -40,7 +40,7 @@ def save_settings(
     pause_min_sends: int = Form(...),
     domain_daily_max: int = Form(...),
     db: Session = Depends(get_db),
-    admin: User = Depends(admin_only),
+    user: User = Depends(managers),
 ):
     try:
         ZoneInfo(cap_day_tz.strip())
@@ -62,7 +62,7 @@ def save_settings(
     s.complaint_pause_pct = complaint_pause_pct
     s.pause_min_sends = pause_min_sends
     s.domain_daily_max = domain_daily_max
-    audit(db, request, admin, "settings_changed", "settings", 1)
+    audit(db, request, user, "settings_changed", "settings", 1)
     db.commit()
     flash(request, "Settings saved.")
     return RedirectResponse("/settings", status_code=303)

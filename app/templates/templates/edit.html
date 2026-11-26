@@ -1,16 +1,49 @@
 {% extends "base.html" %}
 {% set active = "templates" %}
-{% block title %}{{ t.name if t else "New template" }}{% endblock %}
+{% block title %}{{ t.name if t else "New template" }}{# Outside the grid so these empty forms do not take a grid cell. #}
+  {% if t %}
+  <form id="duplicate-form" method="post" action="/templates/{{ t.id }}/duplicate">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  </form>
+  <form id="delete-form" method="post" action="/templates/{{ t.id }}/delete" onsubmit="return confirm('Delete this template?')">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  </form>
+  {% endif %}
+{% endblock %}
 {% block content %}
 <p class="crumbs"><a href="/templates">Templates</a> / {{ t.name if t else "New" }}</p>
 <div class="page-head">
   <div>
     <h1>{{ t.name if t else "New template" }}</h1>
-    <p class="subtitle">Click a merge field to put it where your cursor is. Any custom field from an import works too.</p>
+    <p class="subtitle">Click a field to put it where your cursor is (subject or body). If a lead has no value, the text after <code>|</code> is used instead.</p>
+  </div>
+</div>
+
+<div class="card field-bar">
+  <div class="field-group">
+    <span class="field-group-label">Lead fields</span>
     <div class="chips">
-      {% for field in ['first_name|there', 'last_name', 'company', 'title', 'city', 'state|your area', 'website', 'sender_name'] %}
+      {% for field in ['first_name|there', 'last_name', 'company', 'title', 'industry', 'city', 'state|your area', 'country', 'website', 'sender_name'] %}
         <button type="button" class="chip" data-insert="{{ '{{' ~ field ~ '}}' }}">{{ '{{' ~ field ~ '}}' }}</button>
       {% endfor %}
+    </div>
+  </div>
+  <div class="field-group">
+    <span class="field-group-label">From your imports</span>
+    <div class="chips">
+      {% for field in custom_fields %}
+        <button type="button" class="chip chip-custom" data-insert="{{ '{{' ~ field ~ '}}' }}">{{ '{{' ~ field ~ '}}' }}</button>
+      {% else %}
+        <span class="muted-sm">None yet. When you import a file, map extra columns to "Custom field" and they show up here.</span>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="field-group">
+    <span class="field-group-label">Other field</span>
+    <div class="custom-field-add">
+      <input type="text" id="custom-field-name" placeholder="e.g. pain_point" aria-label="Field name">
+      <input type="text" id="custom-field-fallback" placeholder="if empty (optional)" aria-label="Text when the lead has no value">
+      <button type="button" class="btn btn-sm" id="custom-field-insert">Insert</button>
     </div>
   </div>
 </div>
@@ -18,7 +51,6 @@
 <div class="grid-1-1">
   <form id="tpl-form" class="card form-card" method="post" action="{{ '/templates/%d'|format(t.id) if t else '/templates' }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <input type="hidden" name="lead_id" value="{{ lead_id }}">
     <label>Template name <input type="text" name="name" value="{{ t.name if t else '' }}" required placeholder="dental-intro"></label>
     <label>Subject A (required) <input type="text" name="subject_a" value="{{ subjects[0] }}" required></label>
     <label>Subject B <span class="muted-sm">(optional A/B test — rotated evenly)</span><input type="text" name="subject_b" value="{{ subjects[1] }}"></label>
@@ -39,31 +71,26 @@
       {% endif %}
     </div>
   </form>
-  {% if t %}
-  <form id="duplicate-form" method="post" action="/templates/{{ t.id }}/duplicate">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  </form>
-  <form id="delete-form" method="post" action="/templates/{{ t.id }}/delete" onsubmit="return confirm('Delete this template?')">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  </form>
-  {% endif %}
 
   <div class="stack">
     <div class="card">
       <div class="card-head">
         <h2>Preview</h2>
-        <form method="get" class="inline">
-          <select name="lead_id" onchange="this.form.submit()">
-            <option value="">Sample lead (Jason, BrightSmile Dental)</option>
-            {% for l in leads %}
-              <option value="{{ l.id }}" {{ 'selected' if l.id|string == lead_id }}>{{ l.first_name or l.email }} · {{ l.company }}</option>
-            {% endfor %}
-          </select>
-        </form>
+        <span class="muted-sm">updates as you type</span>
+      </div>
+      <div class="preview-picker">
+        <label class="sr-only" for="preview-lead-search">Search a lead</label>
+        <input type="search" id="preview-lead-search" name="q" placeholder="Search {{ '{:,}'.format(lead_total) }} leads by name, company or email…"
+               autocomplete="off" hx-get="/templates/lead-options" hx-trigger="input changed delay:300ms, search"
+               hx-target="#preview-lead" hx-include="#preview-lead">
+        <label class="sr-only" for="preview-lead">Preview as</label>
+        <select id="preview-lead" name="lead_id">
+          {% include "templates/_lead_options.html" %}
+        </select>
       </div>
       <div id="preview"
-           hx-post="/templates/preview" hx-include="#tpl-form"
-           hx-trigger="input from:#tpl-form delay:600ms">
+           hx-post="/templates/preview" hx-include="#tpl-form, #preview-lead"
+           hx-trigger="input from:#tpl-form delay:600ms, change from:#preview-lead">
         {% include "templates/_preview.html" %}
       </div>
     </div>
@@ -71,7 +98,7 @@
     {% if t %}
     <form class="card form-card" method="post" action="/templates/{{ t.id }}/test">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="lead_id" value="{{ lead_id }}">
+      <input type="hidden" name="lead_id" value="{{ lead_id }}" data-follows-preview-lead>
       <h2>Send test email</h2>
       <p class="muted-sm">Sends the saved version, one email per subject variant, merged with the lead chosen in the preview.
         {% if t.test_sent_at %}Last test: {{ t.test_sent_at|local }} IST.{% endif %}</p>
@@ -80,7 +107,7 @@
         <label>From
           <select name="sender_id">{% for s in senders %}<option value="{{ s.id }}">{{ s.from_email }} ({{ s.type|upper }})</option>{% endfor %}</select>
         </label>
-        <label>To (internal address) <input type="email" name="to_email" value="{{ user.email }}" required></label>
+        <label>To (internal address) <input type="email" name="to_email" value="{{ user.test_email or user.email }}" required></label>
       </div>
       <button class="btn" type="submit">Send test</button>
       {% else %}
@@ -90,4 +117,13 @@
     {% endif %}
   </div>
 </div>
+{# Outside the grid so these empty forms do not take a grid cell. #}
+  {% if t %}
+  <form id="duplicate-form" method="post" action="/templates/{{ t.id }}/duplicate">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  </form>
+  <form id="delete-form" method="post" action="/templates/{{ t.id }}/delete" onsubmit="return confirm('Delete this template?')">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  </form>
+  {% endif %}
 {% endblock %}

@@ -98,6 +98,40 @@ if (tplForm) {
     counter.className = "word-count " + (words >= 50 && words <= 150 ? "word-count-ok" : "word-count-off");
   };
   if (body && counter) { body.addEventListener("input", count); count(); }
+
+  // "Other field": type a name (and an optional fallback), insert it as {{name|fallback}}.
+  const fieldName = document.getElementById("custom-field-name");
+  const fieldFallback = document.getElementById("custom-field-fallback");
+  const insertField = () => {
+    const name = fieldName.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    if (!name) { fieldName.focus(); return; }
+    const fallback = fieldFallback.value.trim().replace(/[{}|]/g, "");
+    insertAtCursor(lastField, "{{" + name + (fallback ? "|" + fallback : "") + "}}");
+    fieldName.value = fieldFallback.value = "";
+  };
+  document.getElementById("custom-field-insert")?.addEventListener("click", insertField);
+  [fieldName, fieldFallback].forEach(el => el?.addEventListener("keydown", e => {
+    if (e.key === "Enter") { e.preventDefault(); insertField(); }
+  }));
+}
+
+// ---------- template preview: lead picker without reloading the page (unsaved text stays) ----------
+const previewLead = document.getElementById("preview-lead");
+if (previewLead) {
+  previewLead.addEventListener("change", () => {
+    document.querySelectorAll("[data-follows-preview-lead]").forEach(el => { el.value = previewLead.value; });
+    const url = new URL(location.href);
+    if (previewLead.value) url.searchParams.set("lead_id", previewLead.value); else url.searchParams.delete("lead_id");
+    history.replaceState(null, "", url);
+  });
+  // After a search, preview the first match straight away.
+  previewLead.addEventListener("htmx:afterSwap", () => {
+    const first = [...previewLead.options].find(o => o.value && !o.disabled);
+    if (first && document.getElementById("preview-lead-search").value.trim()) {
+      previewLead.value = first.value;
+      previewLead.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
 }
 
 // ---------- show / hide password ----------

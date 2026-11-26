@@ -87,6 +87,22 @@ def lint(subjects: list[str], body_text: str, body_html: str = "") -> list[str]:
     return warnings
 
 
+def field_problems(texts: list[str], known: set[str]) -> list[str]:
+    """Merge fields that will not fill in: unknown names (typos) and broken brackets like {first_name}."""
+    problems = []
+    joined = "\n".join(texts)
+    unknown = sorted({m.group(1) for m in MERGE_FIELD.finditer(joined)} - known - {"sender_name"})
+    if unknown:
+        problems.append("No lead has the field " + ", ".join("{{" + f + "}}" for f in unknown) +
+                        ". Check the spelling, or pick a field from the list above.")
+    leftover = MERGE_FIELD.sub("", joined)
+    broken = sorted(set(re.findall(r"\{\{[^{}]*\}\}|(?<!\{)\{[^{}\s]{1,40}\}(?!\})|\{\{[^{}]{0,40}$", leftover, re.M)))
+    if broken:
+        problems.append("Broken merge field " + ", ".join(b.strip() for b in broken[:3]) +
+                        " — write it as {{field}} (two curly brackets, no spaces in the name).")
+    return problems
+
+
 def footer_text(company: str, postal_address: str, unsubscribe_link: str) -> str:
     address = " · ".join(line.strip() for line in postal_address.splitlines() if line.strip())
     return f"\n\n--\n{company}" + (f" · {address}" if address else "") + \

@@ -27,7 +27,7 @@ NAV = [
     ("senders", "Senders", "/senders", ("admin",), True),
     ("suppression", "Suppression list", "/suppression", ("admin", "manager"), True),
     ("users", "Users", "/users", ("admin",), True),
-    ("settings", "Settings", "/settings", ("admin",), True),
+    ("settings", "Settings", "/settings", ("admin", "manager"), True),
 ]
 # Sidebar group of each item; a heading is shown where the group changes.
 NAV_GROUPS = {"dashboard": "Workspace", "replies": "Workspace", "leads": "Workspace",
@@ -48,6 +48,11 @@ templates.env.filters["local"] = local_time
 def today_ist() -> date:
     """The team's own calendar day (DISPLAY_TZ), used for follow-up reminders."""
     return datetime.now(ZoneInfo(settings.display_tz)).date()
+
+def local_links() -> bool:
+    """True when BASE_URL still points at this machine: unsubscribe links in emails would not work for leads."""
+    return any(h in settings.base_url for h in ("localhost", "127.0.0.1"))
+
 
 OFFICE_HOURS = (9, 17)  # lead's local time, for the "good time to reply?" dot
 

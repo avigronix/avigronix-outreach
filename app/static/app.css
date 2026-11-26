@@ -607,3 +607,18 @@ a.list-row:hover .list-title { color: var(--primary); }
 .row-menu-list .danger { color: var(--red); }
 .row-menu-list .danger:hover { background: var(--red-bg); }
 .table-wrap:has(.row-menu[open]) { overflow: visible; }
+
+/* Template editor: merge-field bar and preview lead picker */
+.field-bar { display: grid; gap: 12px; margin-bottom: 20px; padding: 16px 20px; }
+.field-group { display: grid; grid-template-columns: 150px 1fr; gap: 12px; align-items: start; }
+.field-group-label { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); padding-top: 6px; }
+.field-group .chips { margin: 0; }
+.chip-custom { border-color: var(--green); color: var(--green); background: var(--green-bg); }
+.custom-field-add { display: flex; gap: 8px; flex-wrap: wrap; }
+.custom-field-add input { flex: 1 1 160px; max-width: 240px; margin: 0; }
+.preview-picker { display: grid; gap: 8px; margin-bottom: 14px; }
+.preview-picker input, .preview-picker select { margin: 0; width: 100%; }
+@media (max-width: 760px) { .field-group { grid-template-columns: 1fr; gap: 4px; } .custom-field-add input { max-width: none; } }
+.step-subject { margin-top: -2px; }
+.step-subject span { color: var(--text-2); }
+#add-step { justify-self: start; align-self: flex-start; margin-top: 4px; }

@@ -34,6 +34,9 @@ class User(TimestampMixin, Base):
     # Bumped on password reset or disable, so old session cookies stop working.
     session_version: Mapped[int] = mapped_column(Integer, default=1)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Own preferences (My account): signature put under replies sent from the dashboard, and where test emails go.
+    signature: Mapped[str] = mapped_column(Text, default="", server_default="")
+    test_email: Mapped[str] = mapped_column(String(255), default="", server_default="")
 
 
 class AuditLog(TimestampMixin, Base):

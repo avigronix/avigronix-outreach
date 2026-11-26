@@ -12,7 +12,7 @@ from app.services.alerts import send_alert
 from app.services.replies import tab_filter, visible
 from app.services.scheduler import next_day_start
 from app.services.warmup import effective_daily_cap
-from app.ui import render, today_ist
+from app.ui import local_links, render, today_ist
 
 router = APIRouter()
 
@@ -87,6 +87,7 @@ def dashboard(request: Request, background: BackgroundTasks, db: Session = Depen
     needs_action = db.execute(tab_filter(visible(user), "needs_action").add_columns(Lead)
                               .order_by(Reply.received_at.desc()).limit(4)).all()
     context = {"now": now, "heartbeat": heartbeat, "worker_ok": worker_ok, "auto_paused": auto_paused,
+               "local_links": local_links(),
                "needs_action": needs_action, **my_work(db, user, now)}
 
     if user.role in ("admin", "manager"):

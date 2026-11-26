@@ -1,3 +1,7 @@
+{% if local_links %}
+  <div class="flash flash-error">Unsubscribe links point to <code>localhost</code>, so they would not work for leads.
+    Set <code>BASE_URL=https://outreach.avigronix.com</code> in the server's <code>.env</code> and restart.</div>
+{% endif %}
 {% if no_address %}
   <div class="flash flash-error">No postal address yet — required in every email (CAN-SPAM). Add it on the Settings page.</div>
 {% endif %}

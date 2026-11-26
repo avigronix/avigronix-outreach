@@ -49,6 +49,12 @@
 </div>
 
 {% if user.role in ('admin', 'manager') %}
+{% if local_links %}
+<div class="banner banner-warn">
+  <strong>Unsubscribe links point to localhost:</strong> leads can't unsubscribe from the emails being sent.
+  Set <code>BASE_URL=https://outreach.avigronix.com</code> in the server's <code>.env</code> and restart both services.
+</div>
+{% endif %}
 {% for url, name, reason in auto_paused %}
 <div class="banner banner-warn">
   <strong>{{ name }}</strong> — {{ reason }}. Clean the list before resuming.

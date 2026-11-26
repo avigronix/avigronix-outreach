@@ -91,7 +91,8 @@
       </div>
       {{ field_error('schedule') }}
       <div class="row-2">
-        <label>Timezone when a lead has none <input type="text" name="default_tz" value="{{ f.default_tz }}"></label>
+        <label>Timezone when a lead has none <input type="text" name="default_tz" value="{{ f.default_tz }}" list="tz-list">
+          <datalist id="tz-list">{% for z in ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu", "America/Toronto", "Europe/London", "Australia/Sydney", "Asia/Kolkata"] %}<option value="{{ z }}">{% endfor %}</datalist></label>
         <label class="{{ 'has-error' if error and error.field == 'daily_cap' }}">Campaign daily cap
           <input type="number" name="daily_cap" value="{{ f.daily_cap }}" min="1" max="10000">{{ field_error('daily_cap') }}</label>
       </div>
@@ -104,22 +105,28 @@
 
   <div class="stack">
     <div class="card form-card {{ 'has-error' if error and error.field == 'steps' }}">
-      <h2>Sequence</h2>
-      <p class="muted-sm">Initial email + up to 4 follow-ups. Delays are business days after the previous step. "Same thread" sends it as a reply ("Re: …").</p>
+      <div class="card-head">
+        <h2>Sequence</h2>
+        <a class="btn btn-sm" href="/templates/new" target="_blank" rel="noopener">+ New template ↗</a>
+      </div>
+      <p class="muted-sm">Initial email + up to 4 follow-ups. Each wait counts business days after the previous email.
+        "Same thread" sends the follow-up as a reply ("Re: …") in the same conversation.</p>
       {{ field_error('steps') }}
+      {% if not templates %}<p class="field-error">No templates yet. Create one first (button above), then reload this page.</p>{% endif %}
       {% for n in range(1, max_steps + 1) %}
         {% set st = f.steps.get(n) %}
-        <div class="step-row">
+        <div class="step-row" data-step="{{ n }}">
           <div class="step-num">{{ n }}</div>
           <div class="step-fields">
             <label>{{ "Initial email" if n == 1 else "Follow-up " ~ (n - 1) }}{% if n in locked_steps %} <span class="badge badge-grey">already sent — can't remove</span>{% endif %}
-              <select name="step_{{ n }}_template">
+              <select name="step_{{ n }}_template" class="step-template">
                 <option value="">{{ "Choose a template" if n == 1 else "— not used —" }}</option>
-                {% for t in templates %}<option value="{{ t.id }}" {{ 'selected' if st and st.template_id == t.id }}>{{ t.name }}</option>{% endfor %}
+                {% for t in templates %}<option value="{{ t.id }}" data-subject="{{ t.subject_variants[0] if t.subject_variants else '' }}" {{ 'selected' if st and st.template_id == t.id }}>{{ t.name }}</option>{% endfor %}
               </select>
             </label>
+            <div class="step-subject muted-sm" hidden><span></span> · <a target="_blank" rel="noopener">open ↗</a></div>
             {% if n > 1 %}
-            <div class="row-2">
+            <div class="row-2 step-timing">
               <label>Wait (business days) <input type="number" name="step_{{ n }}_delay" min="1" value="{{ st.delay if st and st.delay != '' else [3, 5, 7, 7][n - 2] }}"></label>
               <label class="check"><input type="checkbox" name="step_{{ n }}_same_thread" value="1" {{ 'checked' if not st or st.same_thread }}> Same thread</label>
             </div>
@@ -127,6 +134,7 @@
           </div>
         </div>
       {% endfor %}
+      <button type="button" class="btn btn-sm" id="add-step" hidden>+ Add a follow-up</button>
     </div>
     <button class="btn btn-primary" type="submit">Save campaign</button>
   </div>
@@ -143,5 +151,35 @@
     if (none) none.hidden = shown > 0 || !document.querySelector('.sender-opt');
   }
   showSenders(document.querySelector('#campaign-form [name=provider]').value);
+
+  // Sequence: show the chosen template's subject, hide unused follow-ups behind "+ Add a follow-up".
+  const rows = [...document.querySelectorAll('.step-row')];
+  const addStep = document.getElementById('add-step');
+  function refreshSteps() {
+    let lastUsed = 1;
+    rows.forEach(row => {
+      const sel = row.querySelector('.step-template');
+      const opt = sel.selectedOptions[0];
+      const info = row.querySelector('.step-subject');
+      info.hidden = !sel.value;
+      if (sel.value) {
+        info.querySelector('span').textContent = 'Subject: ' + (opt.dataset.subject || '—');
+        info.querySelector('a').href = '/templates/' + sel.value;
+        lastUsed = Math.max(lastUsed, +row.dataset.step);
+      }
+      const timing = row.querySelector('.step-timing');
+      if (timing) timing.hidden = !sel.value;
+    });
+    rows.forEach(row => { if (!row.dataset.opened) row.hidden = +row.dataset.step > lastUsed + 0 && +row.dataset.step !== 1; });
+    const next = rows.find(r => r.hidden);
+    addStep.hidden = !next || !rows[0].querySelector('.step-template').value;
+  }
+  addStep.addEventListener('click', () => {
+    const next = rows.find(r => r.hidden);
+    if (next) { next.hidden = false; next.dataset.opened = '1'; next.querySelector('select').focus(); }
+    addStep.hidden = !rows.find(r => r.hidden);
+  });
+  rows.forEach(row => row.querySelector('.step-template').addEventListener('change', refreshSteps));
+  refreshSteps();
 </script>
 {% endblock %}

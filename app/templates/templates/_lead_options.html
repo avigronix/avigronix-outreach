@@ -1,0 +1,6 @@
+<option value="">Sample lead (Jason, BrightSmile Dental)</option>
+{% for id, label in lead_options %}
+  <option value="{{ id }}" {{ 'selected' if id|string == lead_id }}>{{ label }}</option>
+{% else %}
+  {% if searching %}<option value="" disabled>No lead matches this search</option>{% endif %}
+{% endfor %}

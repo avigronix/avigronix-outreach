@@ -113,7 +113,7 @@
       </div>
       <textarea id="reply-body" name="body" rows="6" placeholder="Hi {{ lead.first_name or 'there' }}, thanks for getting back…"
         {% if selected.assigned_to is none %}hx-post="/replies/{{ selected.id }}/claim" hx-trigger="focus once"
-        hx-target="#claim-note" hx-vals='{"tab": "{{ tab }}"}'{% endif %}>{{ selected.draft }}</textarea>
+        hx-target="#claim-note" hx-vals='{"tab": "{{ tab }}"}'{% endif %}>{{ selected.draft or (("\n\n" ~ user.signature) if user.signature else "") }}</textarea>
       <div id="claim-note"></div>
       <p class="muted-sm">Same thread, sent through {{ "Amazon SES" if reply_sender.type == "ses" else "the SMTP mailbox" }}.
         Their message is quoted below yours, the footer is added, and the reply mailbox gets a copy (BCC).

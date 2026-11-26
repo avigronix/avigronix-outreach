@@ -22,6 +22,18 @@
     <button class="btn btn-primary" type="submit">Save name</button>
   </form>
 
+  <form class="card form-card" method="post" action="/account/preferences">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <h2>Email preferences</h2>
+    <p class="muted-sm">Only for you. Your teammates set their own.</p>
+    {% if prefs_error %}<div class="flash flash-error">{{ prefs_error }}</div>{% endif %}
+    <label>Signature <span class="muted-sm">(put under your replies on the Replies page; you can still edit it there)</span>
+      <textarea name="signature" rows="4" maxlength="1000" placeholder="Akshay Gupta&#10;Business Development, Avigronix Technologies&#10;+91 98xxx xxxxx">{{ form_signature if form_signature is defined else user.signature }}</textarea></label>
+    <label>Send my test emails to <span class="muted-sm">(empty = {{ user.email }})</span>
+      <input type="email" name="test_email" value="{{ form_test_email if form_test_email is defined else user.test_email }}" placeholder="{{ user.email }}"></label>
+    <button class="btn btn-primary" type="submit">Save preferences</button>
+  </form>
+
   <form class="card form-card" method="post" action="/account/password">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <h2>Change password</h2>

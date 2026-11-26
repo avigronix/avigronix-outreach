@@ -202,7 +202,7 @@ def send_manual_reply(db: Session, incoming: Reply, user: User, text: str) -> Re
     """Answer an incoming reply through the SAME sender and provider that sent the original email.
     Raises ValueError (nothing sent) or SendError (provider refused). Commits on success."""
     text = text.strip()
-    if not text:
+    if not text or (user.signature and text == user.signature.strip()):
         raise ValueError("Write a reply first.")
     message = db.get(Message, incoming.message_id) if incoming.message_id else None
     if message is None:
