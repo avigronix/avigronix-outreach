@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% set active = "templates" %}
 {% block title %}Templates{% endblock %}
+{% from "_icons.html" import icon %}
 {% block content %}
 <div class="page-head">
   <div>
@@ -13,7 +14,7 @@
 <div class="card">
   <div class="table-wrap">
   <table class="table">
-    <thead><tr><th>Name</th><th>Subjects</th><th>Words</th><th>Test sent</th><th>Updated (IST)</th></tr></thead>
+    <thead><tr><th>Name</th><th>Subjects</th><th>Words</th><th>Test sent</th><th>Updated (IST)</th><th class="col-menu"><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>
     {% for t in templates %}
       <tr>
@@ -24,9 +25,26 @@
         <td>{{ t.body_text.split()|length }}</td>
         <td>{% if t.test_sent_at %}<span class="badge badge-green">{{ t.test_sent_at|local("%d %b") }}</span>{% else %}<span class="badge badge-grey">Not yet</span>{% endif %}</td>
         <td class="muted">{{ t.updated_at|local }}</td>
+        <td class="col-menu">
+          <details class="row-menu">
+            <summary class="row-menu-btn" title="More actions" aria-label="More actions for {{ t.name }}">{{ icon("more") }}</summary>
+            <div class="row-menu-list">
+              <a href="/templates/{{ t.id }}">{{ icon("edit", 16) }} Edit</a>
+              <form method="post" action="/templates/{{ t.id }}/duplicate">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit">{{ icon("copy", 16) }} Duplicate</button>
+              </form>
+              <form method="post" action="/templates/{{ t.id }}/delete"
+                    onsubmit="return confirm('Delete the template “{{ t.name }}”?')">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="danger">{{ icon("trash", 16) }} Delete</button>
+              </form>
+            </div>
+          </details>
+        </td>
       </tr>
     {% else %}
-      <tr><td colspan="5" class="muted">No templates yet.</td></tr>
+      <tr><td colspan="6" class="muted">No templates yet.</td></tr>
     {% endfor %}
     </tbody>
   </table>

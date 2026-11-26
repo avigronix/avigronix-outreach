@@ -121,3 +121,13 @@ document.querySelectorAll("form.login-card").forEach(form => {
     btn.textContent = "Logging in…";
   });
 });
+
+// ---------- row "⋯" menus: one open at a time, close on outside click or Esc ----------
+document.addEventListener("click", e => {
+  document.querySelectorAll("details.row-menu[open]").forEach(menu => {
+    if (!menu.contains(e.target)) menu.removeAttribute("open");
+  });
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") document.querySelectorAll("details.row-menu[open]").forEach(m => m.removeAttribute("open"));
+});

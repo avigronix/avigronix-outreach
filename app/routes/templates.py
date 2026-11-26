@@ -199,7 +199,7 @@ def send_test(
     values = lead_values(preview_lead(db, lead_id), sender.from_name)
     try:
         for i, subject in enumerate(t.subject_variants):
-            msg, _ = compose(sender, parsed[0], f"[TEST {'ABC'[i]}] {subject}", t.body_text, t.body_html, values,
+            msg, _ = compose(sender, parsed[0], subject, t.body_text, t.body_html, values,
                              s.company_name, s.postal_address, unsubscribe_url(parsed[0]))
             provider_for(sender).send(msg)
     except (SendError, RuntimeError) as exc:
@@ -208,8 +208,23 @@ def send_test(
     t.test_sent_at = datetime.now(timezone.utc)
     audit(db, request, user, "template_test_sent", "template", t.id, to=parsed[0], sender=sender.from_email)
     db.commit()
-    flash(request, f"Sent {len(t.subject_variants)} test email(s) to {parsed[0]} from {sender.from_email}.")
+    flash(request, f"Sent {len(t.subject_variants)} test email(s), one per subject, to {parsed[0]} from {sender.from_email}.")
     return back
+
+
+@router.post("/{template_id}/duplicate")
+def duplicate_template(request: Request, template_id: int, db: Session = Depends(get_db),
+                       user: User = Depends(managers)):
+    """A new template with the same subjects and body, so the team can change it without touching the original."""
+    t = get_template(db, template_id)
+    copy = Template(name=f"Copy of {t.name}"[:200], subject_variants=list(t.subject_variants),
+                    body_text=t.body_text, body_html=t.body_html, created_by=user.id)
+    db.add(copy)
+    db.flush()
+    audit(db, request, user, "template_duplicated", "template", copy.id, name=copy.name, source=t.id)
+    db.commit()
+    flash(request, f"Copied “{t.name}”. Rename and edit the copy below; the original is unchanged.")
+    return RedirectResponse(f"/templates/{copy.id}", status_code=303)
 
 
 @router.post("/{template_id}/delete")

@@ -31,14 +31,18 @@
       <summary class="muted">Optional HTML version</summary>
       <textarea name="body_html" rows="8" placeholder="Leave empty to send plain text only (recommended)">{{ t.body_html if t else '' }}</textarea>
     </details>
-    <div class="row-2">
+    <div class="head-actions">
       <button class="btn btn-primary" type="submit">Save template</button>
       {% if t %}
+      <button class="btn" type="submit" form="duplicate-form" title="Make a copy to edit; this template stays as it is">Duplicate</button>
       <button class="btn btn-danger" type="submit" form="delete-form">Delete</button>
       {% endif %}
     </div>
   </form>
   {% if t %}
+  <form id="duplicate-form" method="post" action="/templates/{{ t.id }}/duplicate">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  </form>
   <form id="delete-form" method="post" action="/templates/{{ t.id }}/delete" onsubmit="return confirm('Delete this template?')">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   </form>

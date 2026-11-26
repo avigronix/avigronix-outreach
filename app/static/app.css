@@ -585,3 +585,25 @@ a.list-row:hover .list-title { color: var(--primary); }
 .filters select { max-width: 230px; }
 .nav-label { margin-right: 8px; }
 @media (max-width: 860px) { .shortcut-hint { display: none; } }
+
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Row "⋯" menu (templates list) */
+.col-menu { width: 44px; text-align: right; }
+.row-menu { position: relative; display: inline-block; }
+.row-menu summary { list-style: none; margin: 0; }
+.row-menu summary::-webkit-details-marker { display: none; }
+.row-menu-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
+  border-radius: 8px; color: var(--muted); }
+.row-menu-btn:hover, .row-menu[open] .row-menu-btn { background: var(--grey-bg); color: var(--text); }
+.row-menu-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 168px; padding: 6px;
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow-lg);
+  text-align: left; }
+.row-menu-list form { margin: 0; }
+.row-menu-list a, .row-menu-list button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px;
+  border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 14px;
+  text-decoration: none; cursor: pointer; }
+.row-menu-list a:hover, .row-menu-list button:hover { background: var(--grey-bg); }
+.row-menu-list .danger { color: var(--red); }
+.row-menu-list .danger:hover { background: var(--red-bg); }
+.table-wrap:has(.row-menu[open]) { overflow: visible; }

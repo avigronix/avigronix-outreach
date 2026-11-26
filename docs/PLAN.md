@@ -334,6 +334,10 @@ Each phase ends with something you can run with `docker compose up -d` and test 
 - [x] My account page: change own name and password (other devices logged out)
 - **You test:** log in as two sales users, both open the same new reply, one presses Take it, the other is told.
 
+### Small changes after Phase 9 (26 Nov 2026, team feedback)
+- [x] Templates: "⋯" menu on each row (Edit / Duplicate / Delete) and a Duplicate button on the edit page; the copy is named "Copy of …", so the original never has to be edited
+- [x] Test emails use the real subject (no "[TEST A]" prefix), so a test looks exactly like what leads receive
+
 ---
 
 ## 7. `.env` variables
