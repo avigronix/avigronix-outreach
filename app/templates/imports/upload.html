@@ -8,6 +8,7 @@
     <h1>Import leads</h1>
     <p class="subtitle">Excel (.xlsx) or CSV · up to 10 MB / 50,000 rows · first row must be the column names</p>
   </div>
+  <a class="btn" href="/imports/sample.csv" download>Download sample file</a>
 </div>
 {{ import_steps(1) }}
 
@@ -19,4 +20,32 @@
   <p class="muted-sm">Next you will match the file's columns to lead fields and say where the leads came from.</p>
   <button class="btn btn-primary" type="submit">Upload and map columns</button>
 </form>
+
+<section class="card field-guide">
+  <div class="card-head">
+    <h2>Which columns we read</h2>
+    <a href="/imports/sample.csv" download>Sample file (.csv) ↓</a>
+  </div>
+  <p class="muted-sm">Only Email is required. Columns with these names are matched automatically; you can change the match on the next step. Column order does not matter. The sample uses example addresses: replace them with real leads before uploading.</p>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Field</th><th>Column names we recognise</th><th>Used for</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Email</strong> <span class="badge badge-amber">required</span></td><td>Email, E-mail, Email address, Work email</td><td>Where the email goes. Skipped if invalid, already a lead, duplicated in the file, unsubscribed/suppressed, or the domain cannot receive mail.</td></tr>
+        <tr><td>First name</td><td>First name, First, Fname</td><td><code>{{ "{{first_name}}" }}</code> in templates ("Hi John")</td></tr>
+        <tr><td>Last name</td><td>Last name, Last, Surname</td><td><code>{{ "{{last_name}}" }}</code></td></tr>
+        <tr><td>Company</td><td>Company, Company name, Organization, Business</td><td><code>{{ "{{company}}" }}</code></td></tr>
+        <tr><td>Title</td><td>Title, Job title, Role, Designation</td><td><code>{{ "{{title}}" }}</code></td></tr>
+        <tr><td>Website</td><td>Website, URL, Domain</td><td><code>{{ "{{website}}" }}</code></td></tr>
+        <tr><td>City</td><td>City, Town</td><td><code>{{ "{{city}}" }}</code></td></tr>
+        <tr><td>State</td><td>State, Province, Region</td><td><code>{{ "{{state}}" }}</code>; a US state (TX or Texas) sets the lead's timezone, so emails go in their business hours</td></tr>
+        <tr><td>Country</td><td>Country</td><td><code>{{ "{{country}}" }}</code></td></tr>
+        <tr><td>Timezone</td><td>Timezone, Time zone, TZ</td><td>Optional, e.g. <code>America/New_York</code>. If empty, the state or the campaign's timezone is used.</td></tr>
+        <tr><td>Industry</td><td>Industry, Sector, Vertical</td><td><code>{{ "{{industry}}" }}</code></td></tr>
+        <tr><td>Notes</td><td>Notes, Comments</td><td>Shown on the lead page only, never in emails</td></tr>
+        <tr><td>Any other column</td><td>e.g. Employees, Revenue</td><td>Choose "Custom field" on the next step; then use it as <code>{{ "{{employees}}" }}</code> (name in lower case, spaces become _)</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
 {% endblock %}

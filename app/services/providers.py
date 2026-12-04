@@ -14,6 +14,7 @@ import smtplib
 import socket
 import ssl
 from email.message import EmailMessage
+from email.utils import formataddr
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError, EndpointConnectionError
@@ -51,6 +52,17 @@ def ses_client():
     )
 
 
+def ses_message_id(provider_id: str) -> str:
+    """SES replaces our Message-ID with its own; this is the header the recipient actually sees."""
+    host = "email.amazonses.com" if settings.aws_region == "us-east-1" else f"{settings.aws_region}.amazonses.com"
+    return f"<{provider_id}@{host}>"
+
+
+def ses_provider_ids(message_ids: list[str]) -> list[str]:
+    """The SES message ids inside Message-ID headers such as <0100...@email.amazonses.com>."""
+    return [m[1:].split("@", 1)[0] for m in message_ids if m.lower().endswith("amazonses.com>")]
+
+
 class SesProvider:
     def __init__(self, sender: Sender):
         self.sender = sender
@@ -61,7 +73,8 @@ class SesProvider:
         if bcc:
             destination["BccAddresses"] = list(bcc)
         kwargs = {
-            "FromEmailAddress": self.sender.from_email,
+            # SES puts this into the From header, so it must carry the display name too.
+            "FromEmailAddress": formataddr((self.sender.from_name, self.sender.from_email)),
             "Destination": destination,
             "Content": {"Raw": {"Data": msg.as_bytes()}},
         }

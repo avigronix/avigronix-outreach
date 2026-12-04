@@ -19,7 +19,7 @@ from app.db import SessionLocal
 from app.models import Campaign, Enrollment, ImapCursor, Lead, Message, Reply, Sender, User, get_app_settings
 from app.services.crypto import decrypt_secret, unsubscribe_url
 from app.services.events import handle_bounce, record_event
-from app.services.providers import provider_for
+from app.services.providers import provider_for, ses_message_id, ses_provider_ids
 from app.services.render import build_message, footer_text, reply_subject
 from app.services.suppression import is_suppressed, stop_lead
 from app.services.validation import is_free_mail
@@ -116,14 +116,23 @@ def bounce_info(obj, from_email: str) -> dict | None:
 
 # ---------- acting on it ----------
 
+def message_by_ids(db: Session, ids: list[str]) -> Message | None:
+    """The newest sent message among these Message-ID headers. SES rewrites Message-IDs to
+    <provider id@...amazonses.com>, so those are matched on the provider id as well."""
+    if not ids:
+        return None
+    match = Message.message_id_header.in_(ids)
+    ses_ids = ses_provider_ids(ids)
+    if ses_ids:
+        match = or_(match, Message.provider_message_id.in_(ses_ids))
+    return db.scalar(select(Message).where(match).order_by(Message.id.desc()).limit(1))
+
+
 def find_message(db: Session, obj, from_email: str) -> Message | None:
     """FR-8.1: match by In-Reply-To / References, fall back to the sender's address."""
-    ids = MSGID.findall(header(obj, "In-Reply-To") + " " + header(obj, "References"))
-    if ids:
-        message = db.scalar(select(Message).where(Message.message_id_header.in_(ids))
-                            .order_by(Message.id.desc()).limit(1))
-        if message is not None:
-            return message
+    message = message_by_ids(db, MSGID.findall(header(obj, "In-Reply-To") + " " + header(obj, "References")))
+    if message is not None:
+        return message
     return db.scalar(select(Message).join(Lead, Lead.id == Message.lead_id)
                      .where(Lead.email == from_email, Message.status == "sent")
                      .order_by(Message.id.desc()).limit(1))
@@ -156,8 +165,7 @@ def process_mail(db: Session, mail: MailMessage, mailbox: str, own_addresses: se
     if bounce is not None:
         if bounce.get("skip"):
             return "delayed"
-        message = db.scalar(select(Message).where(Message.message_id_header.in_(bounce["message_ids"]))
-                            .limit(1)) if bounce["message_ids"] else None
+        message = message_by_ids(db, bounce["message_ids"])
         recipient = bounce["recipient"] or (message.to_email if message else "")
         if not recipient:
             return "bounce without recipient"
@@ -226,10 +234,11 @@ def send_manual_reply(db: Session, incoming: Reply, user: User, text: str) -> Re
     )
     reply_box = settings.reply_email.lower()
     bcc = (reply_box,) if reply_box and reply_box not in (incoming.from_email, sender.from_email) else ()
-    provider_for(sender).send(msg, bcc=bcc)  # SendError propagates; nothing is stored then
+    provider_id = provider_for(sender).send(msg, bcc=bcc)  # SendError propagates; nothing is stored then
 
+    header_id = ses_message_id(provider_id) if sender.type == "ses" else msg["Message-ID"]
     sent = Reply(message_id=message.id, lead_id=incoming.lead_id, mailbox=sender.from_email,
-                 message_id_header=msg["Message-ID"], from_email=sender.from_email, from_name=user.name,
+                 message_id_header=header_id, from_email=sender.from_email, from_name=user.name,
                  subject=msg["Subject"], body_text=text, received_at=datetime.now(UTC), classification="sent",
                  direction="out", sent_by=user.id)
     db.add(sent)

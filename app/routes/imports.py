@@ -34,6 +34,12 @@ def upload_page(request: Request, user: User = Depends(importers)):
     return render(request, "imports/upload.html")
 
 
+@router.get("/sample.csv")
+def sample_file(user: User = Depends(importers)):
+    return Response(importer.sample_csv(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="lead-import-sample.csv"'})
+
+
 @router.post("")
 def upload(
     request: Request,

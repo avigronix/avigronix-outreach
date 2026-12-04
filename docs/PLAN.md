@@ -343,6 +343,8 @@ Each phase ends with something you can run with `docker compose up -d` and test 
 - [x] New campaign: unused follow-ups hidden behind "+ Add a follow-up", chosen template's subject with an open link, "+ New template" link, timezone suggestions
 - [x] Own email preferences on My account (migration 0012 `users.signature`, `users.test_email`): signature pre-filled in the Replies box (a reply that is only the signature is refused), test emails go to the user's own address; preview `{{sender_name}}` uses a real sender's name
 - [x] Managers can open and save Settings (footer, sending limits, auto-pause); Senders and Users stay admin-only
+- [x] SES fixes (4 Dec 2026): the From header keeps the sender's name (SES took it from a bare `FromEmailAddress`); SES rewrites Message-ID to `<provider id@email.amazonses.com>`, so that header is stored after sending (follow-ups and dashboard replies thread on it) and replies/bounces also match on the provider id (covers emails sent before this fix)
+- [x] Import page: "Download sample file" (`/imports/sample.csv`, every header auto-maps, plus one custom column) and a table of the columns we read, the header names we recognise and what each is used for
 
 ---
 

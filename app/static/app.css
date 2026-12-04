@@ -622,3 +622,6 @@ a.list-row:hover .list-title { color: var(--primary); }
 .step-subject { margin-top: -2px; }
 .step-subject span { color: var(--text-2); }
 #add-step { justify-self: start; align-self: flex-start; margin-top: 4px; }
+
+/* Import page: column guide under the upload form */
+.field-guide { margin-top: 18px; }

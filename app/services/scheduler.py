@@ -26,7 +26,7 @@ from app.models import (
 )
 from app.services.crypto import unsubscribe_url
 from app.services.events import record_event
-from app.services.providers import SendError, provider_for
+from app.services.providers import SendError, provider_for, ses_message_id
 from app.services.render import build_message, lead_values, render_content, reply_subject
 from app.services.suppression import is_suppressed, suppress
 from app.services.validation import is_free_mail
@@ -249,6 +249,9 @@ def mark_sent(db: Session, message: Message, provider_id: str, sent_at: datetime
     enr = db.get(Enrollment, message.enrollment_id)
     lead = db.get(Lead, message.lead_id)
     message.status, message.sent_at, message.provider_message_id = "sent", sent_at, provider_id
+    if db.get(Sender, message.sender_id).type == "ses":
+        # Follow-ups must point at the Message-ID the lead really got (In-Reply-To / References).
+        message.message_id_header = ses_message_id(provider_id)
     message.retry_at, message.error = None, ""
     enr.last_sent_at = sent_at
     if enr.state == "active":

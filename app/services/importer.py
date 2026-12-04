@@ -72,6 +72,27 @@ ALIASES = {
     "notes": {"notes", "note", "comments", "comment"},
 }
 
+# The downloadable example file: every header auto-maps, except "Employees" (shows a custom field).
+SAMPLE_HEADERS = ["Email", "First name", "Last name", "Company", "Title", "Website", "City", "State",
+                  "Country", "Timezone", "Industry", "Notes", "Employees"]
+SAMPLE_ROWS = [
+    ["john.carter@example.com", "John", "Carter", "Carter Logistics", "CTO", "carterlogistics.example",
+     "Austin", "TX", "United States", "", "Logistics", "Met at a trade show", "120"],
+    ["priya.shah@example.org", "Priya", "Shah", "BrightCare Clinics", "Head of Product", "brightcare.example",
+     "", "", "United States", "America/New_York", "Healthcare", "", "45"],
+]
+
+
+def sample_csv() -> str:
+    """Example lead file for the upload page (UTF-8 with BOM, so Excel opens it correctly)."""
+    out = io.StringIO()
+    out.write("\ufeff")
+    writer = csv.writer(out)
+    writer.writerow(SAMPLE_HEADERS)
+    writer.writerows(SAMPLE_ROWS)
+    return out.getvalue()
+
+
 # Max length per text column, so one over-long cell can't fail a whole insert batch.
 TEXT_LIMITS = {c.name: c.type.length for c in Lead.__table__.columns if getattr(c.type, "length", None)}
 
