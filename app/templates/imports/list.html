@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% from "_macros.html" import import_status %}
+{% from "_macros.html" import import_status, import_delete %}
 {% set active = "imports" %}
 {% block title %}Imports{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
     <h1>Imports</h1>
-    <p class="subtitle">Every uploaded lead file with its validation report</p>
+    <p class="subtitle">{{ "Every uploaded lead file, from every user" if uploaders else "The lead files you uploaded" }}, with the validation report</p>
   </div>
   <a class="btn btn-primary" href="/imports/new">Import leads</a>
 </div>
@@ -15,7 +15,7 @@
   <div class="table-wrap">
   <table class="table">
     <thead>
-      <tr><th>File</th><th>List / source</th><th>Status</th><th>Rows</th><th>Imported</th><th>Rejected</th><th>Uploaded (IST)</th></tr>
+      <tr><th>File</th><th>List / source</th><th>Status</th><th>Rows</th><th>Imported</th><th>Rejected</th>{% if uploaders %}<th>Uploaded by</th>{% endif %}<th>Uploaded (IST)</th><th><span class="sr-only">Actions</span></th></tr>
     </thead>
     <tbody>
     {% for imp in imports %}
@@ -31,10 +31,12 @@
             {% if imp.total - imp.counts.ready %}· <a href="/imports/{{ imp.id }}/rejected.csv">CSV</a>{% endif %}
           {% else %}—{% endif %}
         </td>
+        {% if uploaders %}<td>{{ uploaders.get(imp.uploaded_by, '—') }}</td>{% endif %}
         <td class="muted">{{ imp.created_at|local }}</td>
+        <td>{{ import_delete(imp, csrf_token, small=True) }}</td>
       </tr>
     {% else %}
-      <tr><td colspan="7" class="muted">No imports yet. <a href="/imports/new">Upload your first file.</a></td></tr>
+      <tr><td colspan="{{ 9 if uploaders else 8 }}" class="muted">No imports yet. <a href="/imports/new">Upload your first file.</a></td></tr>
     {% endfor %}
     </tbody>
   </table>

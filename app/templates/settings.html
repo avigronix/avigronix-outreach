@@ -38,9 +38,35 @@
         <input type="number" name="domain_daily_max" value="{{ s.domain_daily_max }}" min="1" required>
       </label>
     </div>
-    <button class="btn btn-primary" type="submit">Save settings</button>
+    {% if is_admin %}
+    <h2>Alerts <span class="muted-sm">(admin only)</span></h2>
+    <label>Send alert emails to <span class="muted-sm">(one or more, separated by commas)</span>
+      <input type="text" name="alert_emails" value="{{ s.alert_emails }}" placeholder="{{ env_alert or 'vikas.yadav@avigronix.com' }}">
+    </label>
+    <label>Send alerts from
+      <select name="alert_mailbox_id">
+        <option value="">Automatic{{ ' (' ~ alert_mailbox ~ ')' if alert_mailbox and not s.alert_mailbox_id }}</option>
+        {% for m in smtp_boxes %}<option value="{{ m.id }}" {{ 'selected' if m.id == s.alert_mailbox_id }}>{{ m.email }}</option>{% endfor %}
+      </select>
+    </label>
+    {% if not smtp_boxes %}<p class="muted-sm">To send alerts from an address such as info@avigronix.com, add it on the <a href="/mailboxes">Mailboxes</a> page with its SMTP host and app password; it then shows here.</p>{% endif %}
+    <p class="muted-sm">Alerts: a campaign or sender auto-paused, a send with unknown result, the worker stopped, a failed backup.
+      {% if not s.alert_emails and env_alert %}Empty here, so they go to <strong>{{ env_alert }}</strong> (ALERT_EMAIL in .env).{% endif %}
+      {% if alert_mailbox %}They are sent from {{ alert_mailbox }}.{% else %}<span class="text-red">No mailbox with SMTP yet: add the SMTP host on the <a href="/mailboxes">Mailboxes</a> page, or alerts can't be sent.</span>{% endif %}
+    </p>
+    {% endif %}
+    <div class="head-actions">
+      <button class="btn btn-primary" type="submit">Save settings</button>
+      {% if is_admin %}<button class="btn" type="submit" form="test-alert-form" {{ 'disabled' if not alert_to }}>Send a test alert</button>{% endif %}
+    </div>
   </form>
+  {% if is_admin %}
+  <form id="test-alert-form" method="post" action="/settings/test-alert" hidden>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  </form>
+  {% endif %}
 
+  {% if is_admin %}
   <div class="stack">
   <div class="card">
     <h2>Backups</h2>
@@ -74,5 +100,6 @@
     </div>
   </div>
   </div>
+  {% endif %}
 </div>
 {% endblock %}

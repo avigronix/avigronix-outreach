@@ -13,6 +13,7 @@ from app.db import get_db
 from app.models import (
     LEAD_STATUSES, SOURCE_TYPES, Campaign, Enrollment, Event, Lead, LeadImport, Message, Reply, User,
 )
+from app.services.access import campaign_condition, can_see_lead, is_admin, lead_condition
 from app.services.audit import audit
 from app.services.crypto import unsubscribe_url
 from app.services.importer import parse_tags, tag_counts
@@ -34,10 +35,8 @@ def read_filters(source) -> dict[str, str]:
 
 
 def filtered_leads(filters: dict[str, str], user: User):
-    """SELECT for the lead list, export and 'apply to all matching'. Sales only see their own leads."""
-    stmt = select(Lead)
-    if user.role == "sales":
-        stmt = stmt.where(Lead.owner_id == user.id)
+    """SELECT for the lead list, export and 'apply to all matching'. Users see only their own leads."""
+    stmt = select(Lead).where(lead_condition(user))
     if q := filters.get("q"):
         like = f"%{q.lower()}%"
         stmt = stmt.where(or_(
@@ -74,8 +73,7 @@ def filtered_leads(filters: dict[str, str], user: User):
 
 def get_lead(db: Session, lead_id: int, user: User) -> Lead:
     lead = db.get(Lead, lead_id)
-    # Sales open their own leads and unowned ones (a reply from the shared pool links here).
-    if lead is None or (user.role == "sales" and lead.owner_id not in (None, user.id)):
+    if lead is None or not can_see_lead(db, lead, user):
         raise HTTPException(status_code=404, detail="Lead not found.")
     return lead
 
@@ -95,9 +93,10 @@ def list_leads(request: Request, page: int = 1, db: Session = Depends(get_db), u
     return render(
         request, "leads/list.html", leads=leads, total=total, page=page, page_size=PAGE_SIZE,
         filters=filters, query=urlencode(filters), statuses=LEAD_STATUSES, source_types=SOURCE_TYPES,
-        owners=owners, can_manage=user.role in ("admin", "manager"),
-        campaigns=db.execute(select(Campaign.id, Campaign.name).order_by(Campaign.id.desc())).all(),
-        tags=list(tag_counts(db)), today=today_ist(),
+        owners=owners, can_manage=user.role in ("admin", "manager"), is_admin=is_admin(user),
+        campaigns=db.execute(select(Campaign.id, Campaign.name).where(campaign_condition(user))
+                             .order_by(Campaign.id.desc())).all(),
+        tags=list(tag_counts(db, where=lead_condition(user))), today=today_ist(),
     )
 
 
@@ -142,7 +141,7 @@ def bulk_action(request: Request, form=Depends(form_data), db: Session = Depends
             flash(request, "Type a tag.", "error")
             return back
         for i in range(0, len(ids), 1000):
-            for lead in db.scalars(select(Lead).where(Lead.id.in_(ids[i : i + 1000]))):
+            for lead in db.scalars(select(Lead).where(Lead.id.in_(ids[i : i + 1000]), lead_condition(user))):
                 if action == "add_tag":
                     lead.tags = sorted(set(lead.tags) | set(tags))
                 else:
@@ -153,7 +152,7 @@ def bulk_action(request: Request, form=Depends(form_data), db: Session = Depends
         if owner_id is not None and db.get(User, owner_id) is None:
             raise HTTPException(status_code=400, detail="Unknown user.")
         for i in range(0, len(ids), 1000):
-            for lead in db.scalars(select(Lead).where(Lead.id.in_(ids[i : i + 1000]))):
+            for lead in db.scalars(select(Lead).where(Lead.id.in_(ids[i : i + 1000]), lead_condition(user))):
                 lead.owner_id = owner_id
         message = f"Owner set on {len(ids)} leads."
     elif action == "delete":

@@ -40,9 +40,9 @@
           <label class="check sender-opt" data-type="{{ s.type }}"><input type="checkbox" name="sender_ids" value="{{ s.id }}" {{ 'checked' if s.id in f.sender_ids }}>
             {{ s.from_email }} <span class="muted-sm">{{ s.type|upper }}{{ ' · ' ~ s.status if s.status != 'active' }}</span></label>
         {% else %}
-          <p class="muted">No senders yet — an admin adds them on the Senders page.</p>
+          <p class="muted">No sender for you yet — ask the admin to give you access to one on the Senders page.</p>
         {% endfor %}
-        <p class="muted-sm" id="no-senders" hidden>No sender of this type yet — an admin adds one on the Senders page.</p>
+        <p class="muted-sm" id="no-senders" hidden>No sender of this type for you yet — ask the admin to give you access on the Senders page.</p>
         {{ field_error('senders') }}
       </div>
     </div>

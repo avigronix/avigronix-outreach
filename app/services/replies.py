@@ -16,7 +16,10 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Campaign, Enrollment, ImapCursor, Lead, Message, Reply, Sender, User, get_app_settings
+from app.models import (
+    Campaign, Enrollment, ImapCursor, Lead, Mailbox, Message, Reply, Sender, User, get_app_settings,
+)
+from app.services.access import reply_condition
 from app.services.crypto import decrypt_secret, unsubscribe_url
 from app.services.events import handle_bounce, record_event
 from app.services.providers import provider_for, ses_message_id, ses_provider_ids
@@ -232,7 +235,7 @@ def send_manual_reply(db: Session, incoming: Reply, user: User, text: str) -> Re
         unsubscribe_mailto=sender.reply_to, in_reply_to=incoming.message_id_header,
         references=" ".join(dict.fromkeys(earlier)),
     )
-    reply_box = settings.reply_email.lower()
+    reply_box = (sender.reply_to or settings.reply_email).lower()  # the monitored mailbox keeps a copy
     bcc = (reply_box,) if reply_box and reply_box not in (incoming.from_email, sender.from_email) else ()
     provider_id = provider_for(sender).send(msg, bcc=bcc)  # SendError propagates; nothing is stored then
 
@@ -251,14 +254,12 @@ def send_manual_reply(db: Session, incoming: Reply, user: User, text: str) -> Re
 
 # ---------- inbox queries ----------
 
-def visible(user: User):
-    """Admin/manager see every reply. Sales see replies assigned to them, replies from their own leads, and
-    the shared pool: replies nobody has taken yet from leads without an owner (first to take one gets it)."""
-    stmt = select(Reply).join(Lead, Lead.id == Reply.lead_id).where(Reply.direction == "in")
-    if user.role == "sales":
-        stmt = stmt.where(or_(Reply.assigned_to == user.id, Lead.owner_id == user.id,
-                              and_(Reply.assigned_to.is_(None), Lead.owner_id.is_(None))))
-    return stmt
+def visible(db: Session, user: User):
+    """Admin sees every reply. Others see replies on their own leads, replies assigned to them, and the shared
+    pool of the mailboxes the admin gave them: replies nobody has taken yet from leads without an owner (first
+    to take one gets it). Rules: services/access.py."""
+    return (select(Reply).join(Lead, Lead.id == Reply.lead_id)
+            .where(Reply.direction == "in", reply_condition(db, user)))
 
 
 def tab_filter(stmt, tab: str, user: User | None = None):
@@ -277,7 +278,7 @@ def tab_filter(stmt, tab: str, user: User | None = None):
 
 
 def needs_action_count(db: Session, user: User) -> int:
-    return db.scalar(select(func.count()).select_from(tab_filter(visible(user), "needs_action").subquery()))
+    return db.scalar(select(func.count()).select_from(tab_filter(visible(db, user), "needs_action").subquery()))
 
 
 class ReplyTaken(Exception):
@@ -311,7 +312,7 @@ NEWEST_FIRST = (Reply.received_at.desc(), Reply.id.desc())
 def next_in_tab(db: Session, user: User, tab: str, current: Reply) -> Reply | None:
     """The reply listed below `current` in this tab (the list is newest first), else the top one; None when
     `current` was the last one. Used to open the next reply once one is handled."""
-    others = tab_filter(visible(user), tab, user).where(Reply.id != current.id)
+    others = tab_filter(visible(db, user), tab, user).where(Reply.id != current.id)
     below = or_(Reply.received_at < current.received_at,
                 and_(Reply.received_at == current.received_at, Reply.id < current.id))
     return db.scalar(others.where(below).order_by(*NEWEST_FIRST).limit(1)) or \
@@ -321,9 +322,16 @@ def next_in_tab(db: Session, user: User, tab: str, current: Reply) -> Reply | No
 # ---------- polling ----------
 
 def mailboxes(db: Session) -> list[tuple[str, str, int, str, str]]:
-    """(name, host, port, user, password) for every mailbox we read."""
+    """(name, host, port, user, password) for every mailbox we read: the reply mailboxes set up on the
+    Mailboxes page, the old REPLY_* mailbox from .env (if it is not on that page), and SMTP senders with IMAP."""
     boxes = []
-    if settings.reply_imap_host and settings.reply_email and settings.reply_password:
+    for m in db.scalars(select(Mailbox).where(Mailbox.is_active).order_by(Mailbox.id)):
+        try:
+            boxes.append((m.email, m.imap_host, m.imap_port, m.login, decrypt_secret(m.password_enc)))
+        except RuntimeError as exc:
+            log.error("Mailbox %s skipped: %s", m.email, exc)
+    if settings.reply_imap_host and settings.reply_email and settings.reply_password \
+            and settings.reply_email.lower() not in {b[0] for b in boxes}:
         boxes.append((settings.reply_email.lower(), settings.reply_imap_host, settings.reply_imap_port,
                       settings.reply_email, settings.reply_password))
     for s in db.scalars(select(Sender).where(Sender.type == "smtp", Sender.imap_host != "",
@@ -376,7 +384,8 @@ def poll_mailbox(db: Session, name: str, host: str, port: int, user: str, passwo
 def poll_mailboxes() -> None:
     """Worker job: read every monitored mailbox once."""
     with SessionLocal() as db:
-        own = {settings.reply_email.lower()} | set(db.scalars(select(Sender.from_email)))
+        own = {settings.reply_email.lower()} | set(db.scalars(select(Sender.from_email))) \
+            | set(db.scalars(select(Mailbox.email)))
         for name, host, port, user, password in mailboxes(db):
             try:
                 results = poll_mailbox(db, name, host, port, user, password, own)

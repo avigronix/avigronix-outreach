@@ -14,6 +14,9 @@ from app.models import (
     get_app_settings,
 )
 from app.services import campaigns as svc
+from app.services.access import (
+    campaign_condition, campaign_lead_condition, can_see_campaign, lead_condition, usable_senders,
+)
 from app.services.audit import audit
 from app.services.events import health, since
 from app.services.importer import parse_tags, tag_counts
@@ -27,9 +30,9 @@ WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 EDITABLE = ("draft", "paused")
 
 
-def get_campaign(db: Session, campaign_id: int) -> Campaign:
+def get_campaign(db: Session, campaign_id: int, user: User) -> Campaign:
     campaign = db.get(Campaign, campaign_id)
-    if campaign is None:
+    if campaign is None or not can_see_campaign(campaign, user):
         raise HTTPException(status_code=404, detail="Campaign not found.")
     return campaign
 
@@ -51,7 +54,7 @@ def parse_countries(raw: str) -> list[str]:
     return [c.strip().upper() for c in raw.split(",") if c.strip()]
 
 
-def apply_form(db: Session, campaign: Campaign, form) -> tuple[str, str] | None:
+def apply_form(db: Session, campaign: Campaign, form, user: User) -> tuple[str, str] | None:
     """Copy the create/edit form onto the campaign and its steps.
     Returns (field, error) for the first problem, or None. Nothing is changed when there is a problem."""
     name = str(form.get("name", "")).strip()
@@ -83,7 +86,13 @@ def apply_form(db: Session, campaign: Campaign, form) -> tuple[str, str] | None:
         start_at = datetime.combine(day, time(0), tzinfo=ZoneInfo(schedule["default_tz"])).astimezone(timezone.utc)
 
     sender_ids = {int(i) for i in form.getlist("sender_ids") if str(i).isdigit()}
-    senders = db.scalars(select(Sender).where(Sender.id.in_(sender_ids))).all() if sender_ids else []
+    allowed = {s.id: s for s in usable_senders(db, user)}
+    # A sender already in the pool stays allowed (an admin may have set it up for this user's campaign).
+    if campaign.id is not None:
+        allowed.update({s.id: s for s in svc.pool_of(db, campaign)})
+    if sender_ids - set(allowed):
+        return "senders", "You can only use the senders the admin gave you access to."
+    senders = [allowed[i] for i in sorted(sender_ids)]
     if not senders:
         return "senders", "Pick at least one sender."
     if any(s.type != provider for s in senders):
@@ -175,8 +184,14 @@ def values_from_form(form) -> dict:
     }
 
 
-def form_context(db: Session, campaign: Campaign | None, values: dict, error: tuple[str, str] | None = None) -> dict:
-    all_tags, new_leads = tag_counts(db), tag_counts(db, "new")
+def form_context(db: Session, user: User, campaign: Campaign | None, values: dict,
+                 error: tuple[str, str] | None = None) -> dict:
+    # Tags of the leads this campaign can reach: its creator's leads (all leads for an admin).
+    leads = campaign_lead_condition(campaign) if campaign else lead_condition(user)
+    all_tags, new_leads = tag_counts(db, where=leads), tag_counts(db, "new", where=leads)
+    senders = {s.id: s for s in usable_senders(db, user)}
+    if campaign:
+        senders.update({s.id: s for s in svc.pool_of(db, campaign) if s.status != "disabled"})
     return {
         "c": campaign,
         "f": values,
@@ -184,7 +199,7 @@ def form_context(db: Session, campaign: Campaign | None, values: dict, error: tu
         # Every tag in use (plus any the campaign already has), with how many New leads carry it.
         "tag_options": {t: new_leads.get(t, 0) for t in sorted(set(all_tags) | set(values["tags"]))},
         "templates": db.scalars(select(Template).order_by(Template.name)).all(),
-        "senders": db.scalars(select(Sender).where(Sender.status != "disabled").order_by(Sender.type, Sender.from_email)).all(),
+        "senders": sorted(senders.values(), key=lambda s: (s.type, s.from_email)),
         "weekdays": WEEKDAYS,
         "max_steps": svc.MAX_STEPS,
         "locked_steps": sent_steps(db, campaign) if campaign else set(),
@@ -199,7 +214,11 @@ def segment_preview(request: Request, form=Depends(form_data), db: Session = Dep
     summary = None
     if tags:
         campaign_id = str(form.get("campaign_id", ""))
-        draft = Campaign(id=int(campaign_id) if campaign_id.isdigit() else None,  # never added to the session
+        saved = db.get(Campaign, int(campaign_id)) if campaign_id.isdigit() else None
+        if saved is not None and not can_see_campaign(saved, user):
+            saved = None
+        draft = Campaign(id=saved.id if saved else None,  # never added to the session
+                         created_by=saved.created_by if saved else user.id,
                          provider=form.get("provider") if form.get("provider") in ("ses", "smtp") else "ses",
                          segment={"tags": tags, "countries": parse_countries(str(form.get("countries", "")))},
                          allow_canada=bool(form.get("allow_canada")))
@@ -209,7 +228,7 @@ def segment_preview(request: Request, form=Depends(form_data), db: Session = Dep
 
 @router.get("")
 def list_campaigns(request: Request, db: Session = Depends(get_db), user: User = Depends(managers)):
-    campaigns = db.scalars(select(Campaign).order_by(Campaign.id.desc())).all()
+    campaigns = db.scalars(select(Campaign).where(campaign_condition(user)).order_by(Campaign.id.desc())).all()
     stats = {}
     for c in campaigns:
         stats[c.id] = {
@@ -218,22 +237,23 @@ def list_campaigns(request: Request, db: Session = Depends(get_db), user: User =
             "next": db.scalar(select(func.min(Enrollment.next_send_at)).where(
                 Enrollment.campaign_id == c.id, Enrollment.state == "active")),
         }
-    return render(request, "campaigns/list.html", campaigns=campaigns, stats=stats)
+    creators = {u.id: u.name for u in db.scalars(select(User))} if user.role == "admin" else {}
+    return render(request, "campaigns/list.html", campaigns=campaigns, stats=stats, creators=creators)
 
 
 @router.get("/new")
 def new_campaign(request: Request, db: Session = Depends(get_db), user: User = Depends(managers)):
-    return render(request, "campaigns/edit.html", **form_context(db, None, values_from_campaign(db, None)))
+    return render(request, "campaigns/edit.html", **form_context(db, user, None, values_from_campaign(db, None)))
 
 
 @router.post("")
 def create_campaign(request: Request, form=Depends(form_data), db: Session = Depends(get_db),
                     user: User = Depends(managers)):
     campaign = Campaign(status="draft", created_by=user.id, provider=form.get("provider", ""))
-    problem = apply_form(db, campaign, form)
+    problem = apply_form(db, campaign, form, user)
     if problem:
         db.rollback()
-        return render(request, "campaigns/edit.html", 400, **form_context(db, None, values_from_form(form), problem))
+        return render(request, "campaigns/edit.html", 400, **form_context(db, user, None, values_from_form(form), problem))
     audit(db, request, user, "campaign_created", "campaign", campaign.id, name=campaign.name)
     db.commit()
     flash(request, "Campaign saved as draft. Check the pre-launch list, then start it.")
@@ -242,24 +262,24 @@ def create_campaign(request: Request, form=Depends(form_data), db: Session = Dep
 
 @router.get("/{campaign_id}/edit")
 def edit_campaign(request: Request, campaign_id: int, db: Session = Depends(get_db), user: User = Depends(managers)):
-    campaign = get_campaign(db, campaign_id)
+    campaign = get_campaign(db, campaign_id, user)
     if campaign.status not in EDITABLE:
         flash(request, "Pause the campaign before editing it.", "error")
         return RedirectResponse(f"/campaigns/{campaign.id}", status_code=303)
-    return render(request, "campaigns/edit.html", **form_context(db, campaign, values_from_campaign(db, campaign)))
+    return render(request, "campaigns/edit.html", **form_context(db, user, campaign, values_from_campaign(db, campaign)))
 
 
 @router.post("/{campaign_id}/edit")
 def save_campaign(request: Request, campaign_id: int, form=Depends(form_data), db: Session = Depends(get_db),
                   user: User = Depends(managers)):
-    campaign = get_campaign(db, campaign_id)
+    campaign = get_campaign(db, campaign_id, user)
     if campaign.status not in EDITABLE:
         raise HTTPException(status_code=400, detail="Only draft or paused campaigns can be edited.")
-    problem = apply_form(db, campaign, form)
+    problem = apply_form(db, campaign, form, user)
     if problem:
         db.rollback()
         return render(request, "campaigns/edit.html", 400,
-                      **form_context(db, campaign, values_from_form(form), problem))
+                      **form_context(db, user, campaign, values_from_form(form), problem))
     audit(db, request, user, "campaign_updated", "campaign", campaign.id)
     db.commit()
     flash(request, "Campaign saved.")
@@ -268,7 +288,7 @@ def save_campaign(request: Request, campaign_id: int, form=Depends(form_data), d
 
 @router.get("/{campaign_id}")
 def campaign_detail(request: Request, campaign_id: int, db: Session = Depends(get_db), user: User = Depends(managers)):
-    c = get_campaign(db, campaign_id)
+    c = get_campaign(db, campaign_id, user)
     steps = svc.steps_of(db, c)
     by_step = {}
     for step_no, status, variant, n in db.execute(
@@ -329,7 +349,7 @@ def campaign_detail(request: Request, campaign_id: int, db: Session = Depends(ge
 @router.get("/{campaign_id}/plan")
 def plan_partial(request: Request, campaign_id: int, db: Session = Depends(get_db), user: User = Depends(managers)):
     """HTMX partial for the campaign page: the day-by-day send estimate."""
-    c = get_campaign(db, campaign_id)
+    c = get_campaign(db, campaign_id, user)
     return render(request, "campaigns/_plan.html", c=c, plan=svc.plan_for(db, c, datetime.now(timezone.utc)))
 
 
@@ -342,7 +362,7 @@ def change(request: Request, db: Session, user: User, c: Campaign, action: str, 
 
 @router.post("/{campaign_id}/start")
 def start_campaign(request: Request, campaign_id: int, db: Session = Depends(get_db), user: User = Depends(managers)):
-    c = get_campaign(db, campaign_id)
+    c = get_campaign(db, campaign_id, user)
     if c.status != "draft":
         raise HTTPException(status_code=400, detail="Only a draft campaign can be started.")
     failed = [label for label, ok, *_ in svc.preflight(db, c) if not ok]
@@ -355,7 +375,7 @@ def start_campaign(request: Request, campaign_id: int, db: Session = Depends(get
 
 @router.post("/{campaign_id}/pause")
 def pause_campaign(request: Request, campaign_id: int, db: Session = Depends(get_db), user: User = Depends(managers)):
-    c = get_campaign(db, campaign_id)
+    c = get_campaign(db, campaign_id, user)
     if c.status not in ("running", "scheduled"):
         raise HTTPException(status_code=400, detail="Campaign is not running.")
     c.status, c.pause_reason = "paused", "Paused by " + user.name
@@ -364,7 +384,7 @@ def pause_campaign(request: Request, campaign_id: int, db: Session = Depends(get
 
 @router.post("/{campaign_id}/resume")
 def resume_campaign(request: Request, campaign_id: int, db: Session = Depends(get_db), user: User = Depends(managers)):
-    c = get_campaign(db, campaign_id)
+    c = get_campaign(db, campaign_id, user)
     if c.status != "paused":
         raise HTTPException(status_code=400, detail="Campaign is not paused.")
     failed = [label for label, ok, *_ in svc.preflight(db, c) if not ok]
@@ -378,7 +398,7 @@ def resume_campaign(request: Request, campaign_id: int, db: Session = Depends(ge
 
 @router.post("/{campaign_id}/stop")
 def stop_campaign(request: Request, campaign_id: int, db: Session = Depends(get_db), user: User = Depends(managers)):
-    c = get_campaign(db, campaign_id)
+    c = get_campaign(db, campaign_id, user)
     if c.status in ("completed", "stopped"):
         raise HTTPException(status_code=400, detail="Campaign already ended.")
     svc.stop(db, c)
@@ -387,7 +407,7 @@ def stop_campaign(request: Request, campaign_id: int, db: Session = Depends(get_
 
 @router.post("/{campaign_id}/enroll")
 def enroll_more(request: Request, campaign_id: int, db: Session = Depends(get_db), user: User = Depends(managers)):
-    c = get_campaign(db, campaign_id)
+    c = get_campaign(db, campaign_id, user)
     if c.status not in ("running", "scheduled", "paused"):
         raise HTTPException(status_code=400, detail="Start the campaign first.")
     added = svc.enroll(db, c, datetime.now(timezone.utc))
@@ -401,7 +421,7 @@ def resolve_unknown(request: Request, campaign_id: int, message_id: int, form=De
     message = db.get(Message, message_id)
     if message is None or message.campaign_id != campaign_id or message.status != "unknown":
         raise HTTPException(status_code=404, detail="Message not found.")
-    c = get_campaign(db, campaign_id)
+    c = get_campaign(db, campaign_id, user)
     if form.get("outcome") == "sent":
         mark_sent(db, message, message.provider_message_id or message.message_id_header, message.created_at)
         text = "Marked as sent; the sequence continues."

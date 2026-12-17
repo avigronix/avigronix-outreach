@@ -18,7 +18,8 @@
     <tbody>
     {% for t in templates %}
       <tr>
-        <td><a href="/templates/{{ t.id }}"><strong>{{ t.name }}</strong></a></td>
+        <td><a href="/templates/{{ t.id }}"><strong>{{ t.name }}</strong></a>
+          <div class="muted-sm">by {{ 'you' if t.created_by == user.id else authors.get(t.created_by, 'admin') }}</div></td>
         <td>
           {% for s in t.subject_variants %}<div><span class="muted">{{ "ABC"[loop.index0] }} ·</span> {{ s }}</div>{% endfor %}
         </td>
@@ -29,16 +30,18 @@
           <details class="row-menu">
             <summary class="row-menu-btn" title="More actions" aria-label="More actions for {{ t.name }}">{{ icon("more") }}</summary>
             <div class="row-menu-list">
-              <a href="/templates/{{ t.id }}">{{ icon("edit", 16) }} Edit</a>
+              <a href="/templates/{{ t.id }}">{{ icon("edit", 16) }} {{ 'Edit' if t.id in editable else 'View' }}</a>
               <form method="post" action="/templates/{{ t.id }}/duplicate">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit">{{ icon("copy", 16) }} Duplicate</button>
               </form>
+              {% if t.id in editable %}
               <form method="post" action="/templates/{{ t.id }}/delete"
                     onsubmit="return confirm('Delete the template “{{ t.name }}”?')">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit" class="danger">{{ icon("trash", 16) }} Delete</button>
               </form>
+              {% endif %}
             </div>
           </details>
         </td>

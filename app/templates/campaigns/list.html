@@ -19,7 +19,7 @@
     {% for c in campaigns %}
       <tr>
         <td><a href="/campaigns/{{ c.id }}"><strong>{{ c.name }}</strong></a>
-          <div class="muted-sm">tags: {{ c.segment.get('tags', [])|join(', ') }}</div></td>
+          <div class="muted-sm">tags: {{ c.segment.get('tags', [])|join(', ') }}{% if creators %} · by {{ creators.get(c.created_by, 'admin') }}{% endif %}</div></td>
         <td>{{ c.provider|upper }}</td>
         <td>{{ campaign_status(c.status) }}</td>
         <td>{{ "{:,}".format(stats[c.id].enrolled) }}</td>

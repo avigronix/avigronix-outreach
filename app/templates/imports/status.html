@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import import_steps %}
+{% from "_macros.html" import import_steps, import_delete %}
 {% set active = "imports" %}
 {% block title %}Import {{ imp.file_name }}{% endblock %}
 {% block content %}
@@ -13,6 +13,7 @@
       {% if imp.tags %}· tags: {{ imp.tags|join(', ') }}{% endif %}
     </p>
   </div>
+  {{ import_delete(imp, csrf_token) }}
 </div>
 {{ import_steps(4 if imp.status in ('validated', 'importing', 'done') else 3) }}
 

@@ -625,3 +625,7 @@ a.list-row:hover .list-title { color: var(--primary); }
 
 /* Import page: column guide under the upload form */
 .field-guide { margin-top: 18px; }
+
+/* Users ticked on a sender or mailbox */
+.check-list { display: flex; flex-direction: column; gap: 6px; }
+.warn-text { color: var(--amber); }

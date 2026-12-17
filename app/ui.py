@@ -25,6 +25,7 @@ NAV = [
     ("imports", "Imports", "/imports", ("admin", "manager"), True),
     ("reports", "Reports", "/reports", ("admin", "manager"), True),
     ("senders", "Senders", "/senders", ("admin",), True),
+    ("mailboxes", "Mailboxes", "/mailboxes", ("admin",), True),
     ("suppression", "Suppression list", "/suppression", ("admin", "manager"), True),
     ("users", "Users", "/users", ("admin",), True),
     ("settings", "Settings", "/settings", ("admin", "manager"), True),
@@ -32,7 +33,7 @@ NAV = [
 # Sidebar group of each item; a heading is shown where the group changes.
 NAV_GROUPS = {"dashboard": "Workspace", "replies": "Workspace", "leads": "Workspace",
               "campaigns": "Outreach", "templates": "Outreach", "imports": "Outreach", "reports": "Outreach",
-              "senders": "Admin", "suppression": "Admin", "users": "Admin", "settings": "Admin"}
+              "senders": "Admin", "mailboxes": "Admin", "suppression": "Admin", "users": "Admin", "settings": "Admin"}
 
 
 def local_time(value: datetime | None, fmt: str = "%d %b %Y, %H:%M") -> str:

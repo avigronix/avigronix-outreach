@@ -1,15 +1,6 @@
 {% extends "base.html" %}
 {% set active = "templates" %}
-{% block title %}{{ t.name if t else "New template" }}{# Outside the grid so these empty forms do not take a grid cell. #}
-  {% if t %}
-  <form id="duplicate-form" method="post" action="/templates/{{ t.id }}/duplicate">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  </form>
-  <form id="delete-form" method="post" action="/templates/{{ t.id }}/delete" onsubmit="return confirm('Delete this template?')">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  </form>
-  {% endif %}
-{% endblock %}
+{% block title %}{{ t.name if t else "New template" }}{% endblock %}
 {% block content %}
 <p class="crumbs"><a href="/templates">Templates</a> / {{ t.name if t else "New" }}</p>
 <div class="page-head">
@@ -18,6 +9,12 @@
     <p class="subtitle">Click a field to put it where your cursor is (subject or body). If a lead has no value, the text after <code>|</code> is used instead.</p>
   </div>
 </div>
+{% if not can_edit %}
+<div class="banner banner-warn">
+  Made by <strong>{{ author }}</strong>: you can read it, preview it and send yourself a test, but only {{ author }} or the admin can change it.
+  <button class="btn btn-sm" type="submit" form="duplicate-form">Duplicate to edit your own copy</button>
+</div>
+{% endif %}
 
 <div class="card field-bar">
   <div class="field-group">
@@ -64,10 +61,10 @@
       <textarea name="body_html" rows="8" placeholder="Leave empty to send plain text only (recommended)">{{ t.body_html if t else '' }}</textarea>
     </details>
     <div class="head-actions">
-      <button class="btn btn-primary" type="submit">Save template</button>
+      {% if can_edit %}<button class="btn btn-primary" type="submit">Save template</button>{% endif %}
       {% if t %}
       <button class="btn" type="submit" form="duplicate-form" title="Make a copy to edit; this template stays as it is">Duplicate</button>
-      <button class="btn btn-danger" type="submit" form="delete-form">Delete</button>
+      {% if can_edit %}<button class="btn btn-danger" type="submit" form="delete-form">Delete</button>{% endif %}
       {% endif %}
     </div>
   </form>
@@ -111,7 +108,7 @@
       </div>
       <button class="btn" type="submit">Send test</button>
       {% else %}
-      <p class="muted">Add a sender first (Senders page, admin).</p>
+      <p class="muted">No sender for you yet: ask the admin to give you access to one on the Senders page.</p>
       {% endif %}
     </form>
     {% endif %}

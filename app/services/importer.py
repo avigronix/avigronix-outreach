@@ -19,7 +19,8 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Lead, LeadImport, Suppression
+from app.models import Lead, LeadImport, Suppression, User
+from app.services.access import own_leads
 from app.services.validation import (
     check_mx_domains,
     email_domain,
@@ -100,7 +101,8 @@ REJECT_REASONS = {
     "missing_email": "Missing email",
     "invalid_email": "Invalid email",
     "duplicate_in_file": "Duplicate in file",
-    "duplicate_in_db": "Already in database",
+    "duplicate_in_db": "Already in your leads",
+    "other_user": "Already a lead of another user",
     "suppressed": "On suppression list",
     "disposable": "Disposable domain",
     "no_mx": "Domain has no MX record",
@@ -192,9 +194,12 @@ def parse_tags(raw: str) -> list[str]:
     return sorted({t for t in tags if t})
 
 
-def tag_counts(db: Session, status: str | None = None) -> dict[str, int]:
-    """Every tag in use → how many leads carry it (only leads with `status`, when given), sorted by tag."""
+def tag_counts(db: Session, status: str | None = None, where=None) -> dict[str, int]:
+    """Every tag in use → how many leads carry it (only leads with `status`, when given), sorted by tag.
+    `where`: limit to the leads a user may see (services/access.py)."""
     tags = select(func.unnest(Lead.tags).label("tag"))
+    if where is not None:
+        tags = tags.where(where)
     if status:
         tags = tags.where(Lead.status == status)
     tags = tags.subquery()
@@ -252,14 +257,16 @@ def validate_rows(
     existing_emails: set[str],
     suppressed: set[str],
     mx_for_domains,
+    other_users: set[str] = frozenset(),
 ) -> tuple[list[dict], list[tuple[list[str], str]], dict]:
     """Pure validation of all rows.
 
     existing_emails / suppressed: emails (and domains, for suppressed) already in the database.
+    other_users: the part of existing_emails that belongs to another user (one person gets mail from one user).
     mx_for_domains(set_of_domains) -> {domain: True/False/None}.
     Returns (ready leads, rejected (row, reason) pairs, counts).
     """
-    counts = {"total": len(rows), "ready": 0, "duplicates": 0, "suppressed": 0, "invalid": 0,
+    counts = {"total": len(rows), "ready": 0, "duplicates": 0, "other_user": 0, "suppressed": 0, "invalid": 0,
               "role": 0, "free_mail": 0, "tz_found": 0}
     candidates, rejected, seen = [], [], set()
 
@@ -278,7 +285,7 @@ def validate_rows(
             continue
         seen.add(email)
         if email in existing_emails:
-            rejected.append((row, "duplicate_in_db"))
+            rejected.append((row, "other_user" if email in other_users else "duplicate_in_db"))
             continue
         if email in suppressed or domain in suppressed:
             rejected.append((row, "suppressed"))
@@ -312,6 +319,8 @@ def validate_rows(
     for _, reason in rejected:
         if reason in ("duplicate_in_file", "duplicate_in_db"):
             counts["duplicates"] += 1
+        elif reason == "other_user":
+            counts["other_user"] += 1
         elif reason == "suppressed":
             counts["suppressed"] += 1
         else:
@@ -347,9 +356,19 @@ def validate_import(db: Session, imp: LeadImport) -> None:
     domains = sorted({email_domain(e) for e in emails})
     existing = _existing(db, Lead.email, emails)
     suppressed = _existing(db, Suppression.value, emails + domains)
+    uploader = db.get(User, imp.uploaded_by) if imp.uploaded_by else None
+    if uploader is None or uploader.role == "admin":
+        other_users = set()  # the admin owns nothing exclusively: an existing lead is simply a duplicate
+    else:
+        mine = set()
+        found = sorted(existing)
+        for i in range(0, len(found), 1000):
+            mine.update(db.scalars(select(Lead.email).where(Lead.email.in_(found[i : i + 1000]),
+                                                            own_leads(uploader.id))))
+        other_users = existing - mine
 
     ready, rejected, counts = validate_rows(
-        rows, imp.headers, imp.column_map, existing, suppressed, lambda ds: check_mx_domains(db, ds)
+        rows, imp.headers, imp.column_map, existing, suppressed, lambda ds: check_mx_domains(db, ds), other_users
     )
 
     with open(ready_path(imp), "w", encoding="utf-8") as out:
@@ -375,7 +394,7 @@ def insert_import(db: Session, imp: LeadImport) -> None:
     for i in range(0, len(leads), INSERT_BATCH):
         batch = [
             {**lead, "tags": imp.tags, "source_type": imp.source_type, "import_id": imp.id, "status": "new",
-             "soft_bounce_count": 0}
+             "soft_bounce_count": 0, "owner_id": imp.uploaded_by, "created_by": imp.uploaded_by}
             for lead in leads[i : i + INSERT_BATCH]
         ]
         db.execute(insert(Lead).values(batch).on_conflict_do_nothing(index_elements=["email"]))

@@ -185,6 +185,7 @@
 </div>
 
 <div class="grid-2-1 section">
+  {% if user.role == 'admin' %}
   <div class="card">
     <div class="card-head"><div><h2>Team · last 30 days</h2><div class="muted-sm">Replies each person handled, wins (interested or meeting), replies sent, and what is still open</div></div></div>
     {% set best = (team|map(attribute="handled")|max) if team else 0 %}
@@ -207,6 +208,7 @@
     </table>
     </div>
   </div>
+  {% endif %}
   <div class="stack">
     {{ follow_up_card(follow_ups, today) }}
   </div>

@@ -63,6 +63,10 @@ class AppSetting(TimestampMixin, Base):
     complaint_pause_pct: Mapped[float] = mapped_column(Float, default=0.1)
     pause_min_sends: Mapped[int] = mapped_column(Integer, default=50)
     domain_daily_max: Mapped[int] = mapped_column(Integer, default=3)
+    # Who gets alert emails (auto-pause, failed backup, worker down...): comma-separated; empty → ALERT_EMAIL in .env.
+    alert_emails: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    # The mailbox alert emails are sent from (its SMTP login); empty → REPLY_* in .env, else the first mailbox with SMTP.
+    alert_mailbox_id: Mapped[int | None] = mapped_column(ForeignKey("mailboxes.id", ondelete="SET NULL"))
     worker_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     worker_alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_daily_run: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -147,6 +151,8 @@ class Lead(TimestampMixin, Base):
     import_id: Mapped[int | None] = mapped_column(ForeignKey("lead_imports.id", ondelete="SET NULL"), index=True)
     status: Mapped[str] = mapped_column(String(20), default="new", index=True)
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    # Who brought the lead in (the import's uploader). Owner or creator can see the lead; admin sees all.
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
     notes: Mapped[str] = mapped_column(Text, default="")
     is_role: Mapped[bool] = mapped_column(Boolean, default=False)
     is_free_mail: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -211,6 +217,46 @@ class Sender(TimestampMixin, Base):
     @property
     def domain(self) -> str:
         return self.from_email.rsplit("@", 1)[1]
+
+
+class SenderUser(TimestampMixin, Base):
+    """Which users may put this sender in their campaigns (admin may use every sender)."""
+
+    __tablename__ = "sender_users"
+    __table_args__ = (UniqueConstraint("sender_id", "user_id"),)
+
+    sender_id: Mapped[int] = mapped_column(ForeignKey("senders.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+
+
+class Mailbox(TimestampMixin, Base):
+    """A reply mailbox the worker reads by IMAP (and alert emails can go out through by SMTP).
+    Set up by the admin on the Mailboxes page instead of REPLY_* in .env."""
+
+    __tablename__ = "mailboxes"
+
+    email: Mapped[str] = mapped_column(String(320), unique=True)  # lower-case
+    imap_host: Mapped[str] = mapped_column(String(255))
+    imap_port: Mapped[int] = mapped_column(Integer, default=993)
+    smtp_host: Mapped[str] = mapped_column(String(255), default="")
+    smtp_port: Mapped[int] = mapped_column(Integer, default=465)
+    username: Mapped[str] = mapped_column(String(320), default="")  # empty = the email
+    password_enc: Mapped[str] = mapped_column(Text)  # Fernet
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    @property
+    def login(self) -> str:
+        return self.username or self.email
+
+
+class MailboxUser(TimestampMixin, Base):
+    """Which users see the replies that arrive in this mailbox for leads nobody owns yet."""
+
+    __tablename__ = "mailbox_users"
+    __table_args__ = (UniqueConstraint("mailbox_id", "user_id"),)
+
+    mailbox_id: Mapped[int] = mapped_column(ForeignKey("mailboxes.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
 
 
 CAMPAIGN_STATUSES = ("draft", "scheduled", "running", "paused", "completed", "stopped")

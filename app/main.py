@@ -9,8 +9,8 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.auth import LoginRequired
 from app.config import settings
 from app.routes import (
-    account, auth, campaigns, dashboard, imports, leads, public, replies, reports, search, senders, suppression,
-    templates, users,
+    account, auth, campaigns, dashboard, imports, leads, mailboxes, public, replies, reports, search, senders,
+    suppression, templates, users,
 )
 from app.routes import settings as settings_routes
 from app.services.replies import ReplyTaken
@@ -38,6 +38,7 @@ app.include_router(imports.router)
 app.include_router(suppression.router)
 app.include_router(templates.router)
 app.include_router(senders.router)
+app.include_router(mailboxes.router)
 app.include_router(campaigns.router)
 app.include_router(replies.router)
 app.include_router(reports.router)

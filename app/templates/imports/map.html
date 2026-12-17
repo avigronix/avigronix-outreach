@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import import_steps %}
+{% from "_macros.html" import import_steps, import_delete %}
 {% set active = "imports" %}
 {% block title %}Map columns{% endblock %}
 {% block content %}
@@ -8,6 +8,7 @@
     <h1>Import leads</h1>
     <p class="subtitle">{{ imp.file_name }} · {{ "{:,}".format(imp.total) }} rows · {{ imp.headers|length }} columns</p>
   </div>
+  {{ import_delete(imp, csrf_token) }}
 </div>
 {{ import_steps(2) }}
 

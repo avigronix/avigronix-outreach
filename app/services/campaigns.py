@@ -12,6 +12,7 @@ from app.models import (
     Campaign, CampaignSender, Enrollment, Lead, Message, Sender, SequenceStep, Suppression, Template,
     get_app_settings,
 )
+from app.services.access import campaign_lead_condition
 from app.services.scheduler import add_business_days, is_send_day, parse_hm
 from app.services.warmup import MIN_GAP_SEC, warmup_cap
 
@@ -19,8 +20,10 @@ MAX_STEPS = 5
 
 
 def segment_base(campaign: Campaign):
-    """New leads with at least one of the campaign's tags (and one of its countries, if set)."""
-    stmt = select(Lead.id).where(Lead.status == "new", Lead.tags.overlap(campaign.segment.get("tags") or ["-"]))
+    """New leads with at least one of the campaign's tags (and one of its countries, if set), among the leads of
+    the user who made the campaign (all leads for an admin's campaign)."""
+    stmt = select(Lead.id).where(Lead.status == "new", Lead.tags.overlap(campaign.segment.get("tags") or ["-"]),
+                                 campaign_lead_condition(campaign))
     countries = [c.upper() for c in campaign.segment.get("countries") or []]
     if countries:
         stmt = stmt.where(func.upper(Lead.country).in_(countries))

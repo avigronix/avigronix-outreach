@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% set active = "mailboxes" %}
+{% block title %}{{ b.email or "New mailbox" }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/mailboxes">Mailboxes</a> / {{ b.email or "New" }}</p>
+<div class="page-head">
+  <div>
+    <h1>{{ b.email or "New mailbox" }}</h1>
+    <p class="subtitle">Use an app password, not the account password. Google: myaccount.google.com/apppasswords (turn on 2-Step Verification first).</p>
+  </div>
+</div>
+
+<div class="grid-1-1">
+  <form class="card form-card" method="post" action="{{ '/mailboxes' if is_new else '/mailboxes/%d'|format(b.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if error %}<div class="flash flash-error">Not saved: {{ error }}</div>{% endif %}
+    <h2>Login</h2>
+    <label>Email <input type="email" name="email" value="{{ b.email }}" placeholder="vikas.yadav@avigronix.com" required></label>
+    <div class="row-2">
+      <label>Username <span class="muted-sm">(empty = the email)</span><input type="text" name="username" value="{{ b.username }}"></label>
+      <label>App password <span class="muted-sm">{{ '(saved, encrypted — leave empty to keep)' if b.password_enc else '' }}</span>
+        <input type="password" name="password" autocomplete="new-password" {{ 'required' if is_new }}></label>
+    </div>
+    <h2>Servers</h2>
+    <div class="row-2">
+      <label>IMAP host <span class="muted-sm">(reading replies)</span><input type="text" name="imap_host" value="{{ b.imap_host }}" list="imap-hosts" required></label>
+      <label>IMAP port <input type="number" name="imap_port" value="{{ b.imap_port }}"></label>
+    </div>
+    <div class="row-2">
+      <label>SMTP host <span class="muted-sm">(optional, for alert emails)</span><input type="text" name="smtp_host" value="{{ b.smtp_host }}" list="smtp-hosts"></label>
+      <label>SMTP port <select name="smtp_port">
+        <option value="465" {{ 'selected' if b.smtp_port == 465 }}>465 (SSL)</option>
+        <option value="587" {{ 'selected' if b.smtp_port == 587 }}>587 (STARTTLS)</option>
+      </select></label>
+    </div>
+    <datalist id="imap-hosts"><option value="imap.gmail.com">Google Workspace</option><option value="imappro.zoho.in">Zoho paid (India)</option><option value="imap.zoho.com">Zoho (US)</option></datalist>
+    <datalist id="smtp-hosts"><option value="smtp.gmail.com">Google Workspace</option><option value="smtppro.zoho.in">Zoho paid (India)</option><option value="smtp.zoho.com">Zoho (US)</option></datalist>
+
+    <h2>Who sees its replies</h2>
+    <p class="muted-sm">New replies here on leads nobody owns yet go to the "Unclaimed" tab of these users; the first one to take a reply gets the lead. Replies on a user's own leads always reach that user. The admin sees everything.</p>
+    <div class="check-list">
+      {% for u in team %}
+        <label class="check"><input type="checkbox" name="user_ids" value="{{ u.id }}" {{ 'checked' if u.id in user_ids }}> {{ u.name }} <span class="muted-sm">{{ u.role }} · {{ u.email }}</span></label>
+      {% else %}
+        <p class="muted">No other users yet. Add them on the <a href="/users">Users</a> page.</p>
+      {% endfor %}
+    </div>
+    <button class="btn btn-primary" type="submit">{{ 'Add mailbox' if is_new else 'Save mailbox' }}</button>
+  </form>
+
+  {% if not is_new %}
+  <div class="stack">
+    <div class="card form-card">
+      <h2>Connection</h2>
+      {% if cursor and cursor.last_polled_at %}
+        <p>Last read <strong>{{ cursor.last_polled_at|local }}</strong> IST.</p>
+        {% if cursor.last_error %}<div class="flash flash-error break">Last error: {{ cursor.last_error }}</div>{% endif %}
+      {% else %}
+        <p class="muted">Not read yet. The worker picks it up within 3 minutes.</p>
+      {% endif %}
+      <form method="post" action="/mailboxes/{{ b.id }}/test" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="btn" type="submit">Test connection</button>
+      </form>
+      <p class="muted-sm">Logs in by IMAP{{ ' and SMTP' if b.smtp_host }}; reads and sends nothing.</p>
+    </div>
+    <div class="card form-card">
+      <h2>Status</h2>
+      <p>{% if b.is_active %}<span class="badge badge-green">Active</span> read every 3 minutes{% else %}<span class="badge badge-grey">Off</span> not read{% endif %}</p>
+      <form method="post" action="/mailboxes/{{ b.id }}/status" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="active" value="{{ '0' if b.is_active else '1' }}">
+        <button class="btn btn-sm" type="submit">{{ 'Switch off' if b.is_active else 'Switch on' }}</button>
+      </form>
+      <p class="muted-sm">A mailbox only used to send alerts (for example info@) can be switched off: it is not read, and alerts still go out from it when it is chosen under Settings → Alerts.</p>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

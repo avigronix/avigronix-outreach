@@ -1,13 +1,14 @@
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 from sqlalchemy.orm import Session
 
 from app.auth import current_user
 from app.db import get_db
 from app.models import LEAD_STATUSES, Campaign, Enrollment, Lead, Message, Reply, Sender, User, get_app_settings
 from app.services import reports
+from app.services.access import campaign_condition, is_admin, sender_condition
 from app.services.alerts import send_alert
 from app.services.replies import tab_filter, visible
 from app.services.scheduler import next_day_start
@@ -24,7 +25,7 @@ MY_PERIOD = timedelta(days=30)
 def my_work(db: Session, user: User, now: datetime) -> dict:
     """The personal half of the dashboard (every role): what is waiting for me, and how my month went."""
     since = now - MY_PERIOD
-    mine = tab_filter(visible(user), "mine", user)
+    mine = tab_filter(visible(db, user), "mine", user)
     handled = select(Reply.outcome, func.count()).where(
         Reply.assigned_to == user.id, Reply.direction == "in", Reply.handled_at >= since).group_by(Reply.outcome)
     outcomes = dict(db.execute(handled).all())
@@ -33,7 +34,7 @@ def my_work(db: Session, user: User, now: datetime) -> dict:
     return {
         "my_open": db.scalar(select(func.count()).select_from(mine.subquery())),
         "my_unclaimed": db.scalar(select(func.count()).select_from(
-            tab_filter(visible(user), "unclaimed", user).subquery())),
+            tab_filter(visible(db, user), "unclaimed", user).subquery())),
         "my_handled": sum(outcomes.values()),
         "my_interested": outcomes.get("interested", 0) + outcomes.get("meeting_booked", 0),
         "my_meetings": outcomes.get("meeting_booked", 0),
@@ -81,43 +82,49 @@ def dashboard(request: Request, background: BackgroundTasks, db: Session = Depen
                             "Check: systemctl status outreach-worker / journalctl -u outreach-worker")
 
     auto_paused = [(f"/campaigns/{c.id}", c.name, c.pause_reason) for c in db.scalars(
-        select(Campaign).where(Campaign.status == "paused", Campaign.pause_reason.like("Auto-paused%")))]
-    auto_paused += [(f"/senders/{x.id}", x.from_email, x.pause_reason) for x in db.scalars(
-        select(Sender).where(Sender.status == "paused", Sender.pause_reason.like("Auto-paused%")))]
-    needs_action = db.execute(tab_filter(visible(user), "needs_action").add_columns(Lead)
+        select(Campaign).where(Campaign.status == "paused", Campaign.pause_reason.like("Auto-paused%"),
+                               campaign_condition(user)))]
+    if is_admin(user):
+        auto_paused += [(f"/senders/{x.id}", x.from_email, x.pause_reason) for x in db.scalars(
+            select(Sender).where(Sender.status == "paused", Sender.pause_reason.like("Auto-paused%")))]
+    needs_action = db.execute(tab_filter(visible(db, user), "needs_action").add_columns(Lead)
                               .order_by(Reply.received_at.desc()).limit(4)).all()
     context = {"now": now, "heartbeat": heartbeat, "worker_ok": worker_ok, "auto_paused": auto_paused,
                "local_links": local_links(),
                "needs_action": needs_action, **my_work(db, user, now)}
 
     if user.role in ("admin", "manager"):
+        # A manager sees the numbers of their own campaigns and the senders they may use; the admin sees all.
+        mine = true() if is_admin(user) else Message.campaign_id.in_(
+            select(Campaign.id).where(campaign_condition(user)))
         week_ago = now - timedelta(days=7)
-        active = db.scalars(select(Sender).where(Sender.status == "active")).all()
+        active = db.scalars(select(Sender).where(Sender.status == "active", sender_condition(user))).all()
         ses_ids = [x.id for x in db.scalars(select(Sender).where(Sender.type == "ses"))] or [0]
         cap = sum(effective_daily_cap(x) for x in active)
-        days = reports.daily_sends(db, now, s.cap_day_tz, 10)
+        days = reports.daily_sends(db, now, s.cap_day_tz, 10, mine)
+        my_replies = visible(db, user).where(Reply.received_at >= week_ago)
         context.update(
-            sent_today=reports.sent_today(db, now, s.cap_day_tz),
+            sent_today=reports.sent_today(db, now, s.cap_day_tz, mine),
             cap_today=cap,
             queued=db.scalar(select(func.count()).select_from(Enrollment)
                              .join(Campaign, Campaign.id == Enrollment.campaign_id)
-                             .where(Enrollment.state == "active", Campaign.status == "running",
+                             .where(Enrollment.state == "active", Campaign.status == "running", campaign_condition(user),
                                     Enrollment.next_send_at < next_day_start(now, s.cap_day_tz))),
-            week=reports.message_stats(db, Message.created_at >= week_ago),
-            ses_week=reports.message_stats(db, Message.created_at >= week_ago, Message.sender_id.in_(ses_ids)),
+            week=reports.message_stats(db, Message.created_at >= week_ago, mine),
+            ses_week=reports.message_stats(db, Message.created_at >= week_ago, Message.sender_id.in_(ses_ids), mine),
             days=days,
             chart_max=max([n for _, n in days] + [cap, 1]),
-            replies_week=db.scalar(select(func.count()).select_from(Reply).where(
-                Reply.received_at >= week_ago, Reply.direction == "in", Reply.classification != "auto_reply")),
-            interested_week=db.scalar(select(func.count()).select_from(Reply).where(
-                Reply.received_at >= week_ago, Reply.outcome.in_(reports.POSITIVE))),
+            replies_week=db.scalar(select(func.count()).select_from(
+                my_replies.where(Reply.classification != "auto_reply").subquery())),
+            interested_week=db.scalar(select(func.count()).select_from(
+                my_replies.where(Reply.outcome.in_(reports.POSITIVE)).subquery())),
             need_action_total=db.scalar(select(func.count()).select_from(
-                tab_filter(visible(user), "needs_action").subquery())),
-            campaigns=reports.campaign_rows(db)[:6],
-            sender_rows=reports.sender_rows(db, now, s.cap_day_tz),
+                tab_filter(visible(db, user), "needs_action").subquery())),
+            campaigns=reports.campaign_rows(db, campaign_condition(user))[:6],
+            sender_rows=reports.sender_rows(db, now, s.cap_day_tz, sender_condition(user)),
             bounce_level=reports.bounce_level,
             complaint_level=reports.complaint_level,
             limits=s,
-            team=team_rows(db, now),
+            team=team_rows(db, now) if is_admin(user) else [],
         )
     return render(request, "dashboard.html", **context)

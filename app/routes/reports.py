@@ -12,6 +12,7 @@ from app.auth import require_role
 from app.db import get_db
 from app.models import Campaign, Message, Sender, User, get_app_settings
 from app.services import reports
+from app.services.access import campaign_condition, can_see_campaign, sender_condition
 from app.services.audit import audit
 from app.services.warmup import effective_daily_cap
 from app.ui import render
@@ -68,10 +69,13 @@ def reports_page(request: Request, campaign_id: int | None = None, db: Session =
                  user: User = Depends(managers)):
     s = get_app_settings(db)
     now = datetime.now(timezone.utc)
-    rows = reports.campaign_rows(db)
+    rows = reports.campaign_rows(db, campaign_condition(user))
     with_sends = [r["c"] for r in rows if r["stats"]["sends"]] or [r["c"] for r in rows]
     selected = db.get(Campaign, campaign_id) if campaign_id else (with_sends[0] if with_sends else None)
-    senders = db.scalars(select(Sender).where(Sender.status != "disabled").order_by(Sender.from_email)).all()
+    if selected is not None and not can_see_campaign(selected, user):
+        selected = None
+    senders = db.scalars(select(Sender).where(Sender.status != "disabled", sender_condition(user))
+                         .order_by(Sender.from_email)).all()
     return render(
         request, "reports.html", rows=rows, selected=selected,
         report=reports.campaign_report(db, selected) if selected else None,
@@ -83,7 +87,7 @@ def reports_page(request: Request, campaign_id: int | None = None, db: Session =
 @router.get("/campaigns.csv")
 def campaigns_csv(request: Request, db: Session = Depends(get_db), user: User = Depends(managers)):
     rows = [[r["c"].name, r["c"].provider, r["c"].status, r["leads"], *stat_cells(r["stats"])]
-            for r in reports.campaign_rows(db)]
+            for r in reports.campaign_rows(db, campaign_condition(user))]
     audit(db, request, user, "report_exported", report="campaigns")
     db.commit()
     return csv_response("campaigns.csv", stat_header(["Campaign", "Provider", "Status", "Leads"]), rows)
@@ -92,7 +96,7 @@ def campaigns_csv(request: Request, db: Session = Depends(get_db), user: User = 
 @router.get("/campaign/{campaign_id}.csv")
 def campaign_csv(request: Request, campaign_id: int, db: Session = Depends(get_db), user: User = Depends(managers)):
     campaign = db.get(Campaign, campaign_id)
-    if campaign is None:
+    if campaign is None or not can_see_campaign(campaign, user):
         raise HTTPException(status_code=404, detail="Campaign not found.")
     report = reports.campaign_report(db, campaign)
     rows = [["Total", "", *stat_cells(report["total"])]]
@@ -108,7 +112,7 @@ def senders_csv(request: Request, db: Session = Depends(get_db), user: User = De
     s = get_app_settings(db)
     now = datetime.now(timezone.utc)
     rows = []
-    for sender in db.scalars(select(Sender).order_by(Sender.from_email)):
+    for sender in db.scalars(select(Sender).where(sender_condition(user)).order_by(Sender.from_email)):
         for day, sent, bounces, complaints in sender_days(db, sender, s.cap_day_tz, now):
             rows.append([sender.from_email, sender.type, day.isoformat(), sent, bounces, complaints,
                          sender.warmup_day, effective_daily_cap(sender)])

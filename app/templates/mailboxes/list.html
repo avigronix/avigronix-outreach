@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% set active = "mailboxes" %}
+{% block title %}Mailboxes{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Mailboxes</h1>
+    <p class="subtitle">Reply mailboxes the tool reads every 3 minutes. Put one as a sender's Reply-To, and pick who sees its new (unclaimed) replies.</p>
+  </div>
+  <a class="btn btn-primary" href="/mailboxes/new">Add mailbox</a>
+</div>
+
+{% if env_box %}
+<div class="banner banner-warn">
+  <strong>{{ env_box }}</strong> is still set in <code>.env</code> (REPLY_*), and it is still read. Add it here too, so you can
+  change it and give it to users without editing the code. After that, the REPLY_* lines in .env can be removed.
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>Mailbox</th><th>IMAP</th><th>Users</th><th>Last read (IST)</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for b in boxes %}
+      {% set c = cursors.get(b.email) %}
+      <tr>
+        <td><a href="/mailboxes/{{ b.id }}"><strong>{{ b.email }}</strong></a></td>
+        <td class="muted">{{ b.imap_host }}:{{ b.imap_port }}</td>
+        <td>{{ users[b.id]|join(', ') if users[b.id] else '—' }}<div class="muted-sm">+ admin</div></td>
+        <td class="muted">{{ c.last_polled_at|local if c and c.last_polled_at else 'Not yet' }}</td>
+        <td>
+          {% if not b.is_active %}<span class="badge badge-grey">Off</span>
+          {% elif c and c.last_error %}<span class="badge badge-red">Error</span><div class="muted-sm break">{{ c.last_error[:120] }}</div>
+          {% else %}<span class="badge badge-green">Active</span>{% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">No mailboxes yet. <a href="/mailboxes/new">Add the first one</a> (for example the Zoho mailbox your senders use as Reply-To).</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

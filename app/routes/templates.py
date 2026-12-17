@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.auth import require_role, verify_csrf
 from app.db import get_db
 from app.models import Lead, ReplySnippet, Sender, SequenceStep, Template, User, get_app_settings
+from app.services.access import can_edit_template, lead_condition, usable_senders
 from app.services.audit import audit
 from app.services.crypto import unsubscribe_url
 from app.services.providers import SendError, provider_for
@@ -30,9 +31,17 @@ def clean_subjects(*subjects: str) -> list[str]:
     return [" ".join(s.split()) for s in subjects if s and s.strip()][:3]
 
 
-def preview_lead(db: Session, lead_id: str):
-    lead = db.get(Lead, int(lead_id)) if lead_id.isdigit() else None
+def preview_lead(db: Session, lead_id: str, user: User):
+    """A lead of this user to preview with, else the sample lead."""
+    lead = db.scalar(select(Lead).where(Lead.id == int(lead_id), lead_condition(user))) if lead_id.isdigit() else None
     return lead if lead is not None else SAMPLE_LEAD
+
+
+def editable(t: Template, user: User) -> Template:
+    if not can_edit_template(t, user):
+        raise HTTPException(status_code=403, detail="Only the person who made this template (or the admin) can change "
+                                                    "it. Use Duplicate to make your own copy.")
+    return t
 
 
 def custom_fields(db: Session) -> list[str]:
@@ -40,10 +49,10 @@ def custom_fields(db: Session) -> list[str]:
     return sorted(db.scalars(select(func.jsonb_object_keys(Lead.custom)).distinct()))
 
 
-def build_preview(db: Session, subjects: list[str], body_text: str, body_html: str, lead_id: str) -> dict:
+def build_preview(db: Session, user: User, subjects: list[str], body_text: str, body_html: str, lead_id: str) -> dict:
     s = get_app_settings(db)
-    lead = preview_lead(db, lead_id)
-    sender = db.scalar(select(Sender).where(Sender.status == "active").order_by(Sender.id).limit(1))
+    lead = preview_lead(db, lead_id, user)
+    sender = next((x for x in usable_senders(db, user) if x.status == "active"), None)
     values = lead_values(lead, sender.from_name if sender else "")
     email = lead.email if isinstance(lead, Lead) else lead["email"]
     previews = [
@@ -62,30 +71,34 @@ def lead_label(lead: Lead) -> str:
     return " · ".join(p for p in (name, lead.company, lead.email if name != lead.email else "") if p)
 
 
-def lead_choices(db: Session, q: str = "", selected: str = "") -> list[tuple[int, str]]:
-    """Leads for the preview picker: the latest 50, or those matching `q`; the selected one is always kept."""
-    stmt = select(Lead).order_by(Lead.id.desc()).limit(50)
+def lead_choices(db: Session, user: User, q: str = "", selected: str = "") -> list[tuple[int, str]]:
+    """The user's leads for the preview picker: the latest 50, or those matching `q`; the selected one is kept."""
+    stmt = select(Lead).where(lead_condition(user)).order_by(Lead.id.desc()).limit(50)
     if q.strip():
         like = f"%{q.strip()}%"
         stmt = stmt.where(or_(Lead.first_name.ilike(like), Lead.last_name.ilike(like), Lead.company.ilike(like),
                               Lead.email.ilike(like)))
     leads = list(db.scalars(stmt))
-    if selected.isdigit() and all(l.id != int(selected) for l in leads) and (chosen := db.get(Lead, int(selected))):
+    if selected.isdigit() and all(l.id != int(selected) for l in leads) and isinstance(
+            chosen := preview_lead(db, selected, user), Lead):
         leads.insert(0, chosen)
     return [(l.id, lead_label(l)) for l in leads]
 
 
-def editor_context(db: Session, t: Template | None, lead_id: str = "") -> dict:
+def editor_context(db: Session, user: User, t: Template | None, lead_id: str = "") -> dict:
     subjects = t.subject_variants if t else []
+    author = db.get(User, t.created_by) if t and t.created_by else None
     return {
         "t": t,
+        "can_edit": t is None or can_edit_template(t, user),
+        "author": author.name if author else "admin",
         "subjects": subjects + [""] * (3 - len(subjects)),
-        "lead_options": lead_choices(db, selected=lead_id),
-        "lead_total": db.scalar(select(func.count(Lead.id))) or 0,
+        "lead_options": lead_choices(db, user, selected=lead_id),
+        "lead_total": db.scalar(select(func.count(Lead.id)).where(lead_condition(user))) or 0,
         "custom_fields": custom_fields(db),
-        "senders": db.scalars(select(Sender).where(Sender.status != "disabled").order_by(Sender.from_email)).all(),
+        "senders": usable_senders(db, user),
         "lead_id": lead_id,
-        **build_preview(db, subjects, t.body_text if t else "", t.body_html if t else "", lead_id),
+        **build_preview(db, user, subjects, t.body_text if t else "", t.body_html if t else "", lead_id),
     }
 
 
@@ -93,12 +106,14 @@ def editor_context(db: Session, t: Template | None, lead_id: str = "") -> dict:
 def list_templates(request: Request, db: Session = Depends(get_db), user: User = Depends(managers)):
     templates = db.scalars(select(Template).order_by(Template.name)).all()
     snippets = db.scalars(select(ReplySnippet).order_by(ReplySnippet.title)).all()
-    return render(request, "templates/list.html", templates=templates, snippets=snippets)
+    authors = {u.id: u.name for u in db.scalars(select(User))}
+    return render(request, "templates/list.html", templates=templates, snippets=snippets, authors=authors,
+                  editable={t.id for t in templates if can_edit_template(t, user)})
 
 
 @router.get("/new")
 def new_template(request: Request, lead_id: str = "", db: Session = Depends(get_db), user: User = Depends(managers)):
-    return render(request, "templates/edit.html", **editor_context(db, None, lead_id))
+    return render(request, "templates/edit.html", **editor_context(db, user, None, lead_id))
 
 
 @router.post("")
@@ -141,14 +156,14 @@ def live_preview(
 ):
     """HTMX: re-render the preview panel from the editor's current (unsaved) fields."""
     subjects = clean_subjects(subject_a, subject_b, subject_c)
-    return render(request, "templates/_preview.html", **build_preview(db, subjects, body_text, body_html, lead_id))
+    return render(request, "templates/_preview.html", **build_preview(db, user, subjects, body_text, body_html, lead_id))
 
 
 @router.get("/lead-options")
 def lead_options(request: Request, q: str = "", lead_id: str = "", db: Session = Depends(get_db),
                  user: User = Depends(managers)):
     """HTMX: the preview picker's options for a search."""
-    return render(request, "templates/_lead_options.html", lead_options=lead_choices(db, q, lead_id), lead_id=lead_id,
+    return render(request, "templates/_lead_options.html", lead_options=lead_choices(db, user, q, lead_id), lead_id=lead_id,
                   searching=bool(q.strip()))
 
 
@@ -184,7 +199,7 @@ def delete_snippet(request: Request, snippet_id: int, db: Session = Depends(get_
 @router.get("/{template_id}")
 def edit_template(request: Request, template_id: int, lead_id: str = "", db: Session = Depends(get_db),
                   user: User = Depends(managers)):
-    return render(request, "templates/edit.html", **editor_context(db, get_template(db, template_id), lead_id))
+    return render(request, "templates/edit.html", **editor_context(db, user, get_template(db, template_id), lead_id))
 
 
 @router.post("/{template_id}")
@@ -200,7 +215,7 @@ def save_template(
     db: Session = Depends(get_db),
     user: User = Depends(managers),
 ):
-    t = get_template(db, template_id)
+    t = editable(get_template(db, template_id), user)
     subjects = clean_subjects(subject_a, subject_b, subject_c)
     if not name.strip() or not subjects:
         flash(request, "Name and at least one subject are required.", "error")
@@ -225,14 +240,14 @@ def send_test(
 ):
     """Send every subject variant of the saved template to an internal address."""
     t = get_template(db, template_id)
-    sender = db.get(Sender, sender_id)
+    sender = next((x for x in usable_senders(db, user) if x.id == sender_id), None)
     parsed = parse_value(to_email)
     back = RedirectResponse(f"/templates/{t.id}?lead_id={lead_id}", status_code=303)
     if sender is None or parsed is None or parsed[1] != "email":
         flash(request, "Choose a sender and a valid test address.", "error")
         return back
     s = get_app_settings(db)
-    values = lead_values(preview_lead(db, lead_id), sender.from_name)
+    values = lead_values(preview_lead(db, lead_id, user), sender.from_name)
     try:
         for i, subject in enumerate(t.subject_variants):
             msg, _ = compose(sender, parsed[0], subject, t.body_text, t.body_html, values,
@@ -265,7 +280,7 @@ def duplicate_template(request: Request, template_id: int, db: Session = Depends
 
 @router.post("/{template_id}/delete")
 def delete_template(request: Request, template_id: int, db: Session = Depends(get_db), user: User = Depends(managers)):
-    t = get_template(db, template_id)
+    t = editable(get_template(db, template_id), user)
     if db.scalar(select(SequenceStep.id).where(SequenceStep.template_id == t.id).limit(1)):
         flash(request, "This template is used in a campaign sequence and can't be deleted.", "error")
         return RedirectResponse(f"/templates/{t.id}", status_code=303)

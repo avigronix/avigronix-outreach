@@ -11,6 +11,17 @@
 <span class="badge badge-{{ colors.get(status, 'grey') }}">{{ status|capitalize }}</span>
 {%- endmacro %}
 
+{# Delete button for an import that never finished (same statuses as DELETABLE in routes/imports.py). #}
+{% macro import_delete(imp, csrf_token, small=False) -%}
+{%- if imp.status in ("uploaded", "validated", "failed") -%}
+<form method="post" action="/imports/{{ imp.id }}/delete" class="inline"
+      onsubmit="return confirm('Delete this import? The uploaded file is removed and this cannot be undone.')">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button class="btn btn-danger {{ 'btn-sm' if small }}" type="submit">Delete</button>
+</form>
+{%- endif -%}
+{%- endmacro %}
+
 {% macro campaign_status(status) -%}
 {%- set colors = {"draft": "grey", "scheduled": "blue", "running": "green", "paused": "amber",
                   "completed": "grey", "stopped": "red"} -%}

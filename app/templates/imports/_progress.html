@@ -26,7 +26,10 @@
       <h2>Validation result</h2>
       <dl class="kv">
         <dt>Ready to import</dt><dd class="good">{{ "{:,}".format(c.ready) }}</dd>
-        <dt>Duplicates (file or database)</dt><dd>{{ "{:,}".format(c.duplicates) }}</dd>
+        <dt>Duplicates (in the file or already in your leads)</dt><dd>{{ "{:,}".format(c.duplicates) }}</dd>
+        {% if c.other_user %}
+        <dt>Already a lead of another user — skipped</dt><dd class="warn">{{ "{:,}".format(c.other_user) }}</dd>
+        {% endif %}
         <dt>Already on suppression list</dt><dd>{{ "{:,}".format(c.suppressed) }}</dd>
         <dt>Invalid, disposable or no MX record</dt><dd class="bad">{{ "{:,}".format(c.invalid) }}</dd>
         <dt>Role addresses (info@, office@) — imported, flagged</dt><dd class="warn">{{ "{:,}".format(c.role) }} flagged</dd>

@@ -39,7 +39,7 @@ DONE_STATUSES = ("bounced", "complained", "unsubscribed", "do_not_contact")
 
 
 def get_reply(db: Session, reply_id: int, user: User) -> Reply:
-    reply = db.scalar(visible(user).where(Reply.id == reply_id))
+    reply = db.scalar(visible(db, user).where(Reply.id == reply_id))
     if reply is None:
         other = db.scalar(select(User).join(Reply, Reply.assigned_to == User.id).where(Reply.id == reply_id))
         if other is not None:  # a teammate took it while this page was open
@@ -52,10 +52,10 @@ def get_reply(db: Session, reply_id: int, user: User) -> Reply:
 def inbox(request: Request, tab: str = "needs_action", id: int | None = None, db: Session = Depends(get_db),
           user: User = Depends(current_user)):
     tab = tab if tab in TABS else "needs_action"
-    counts = {t: db.scalar(select(func.count()).select_from(tab_filter(visible(user), t, user).subquery()))
+    counts = {t: db.scalar(select(func.count()).select_from(tab_filter(visible(db, user), t, user).subquery()))
               for t in TABS}
     rows = db.execute(
-        tab_filter(visible(user), tab, user).add_columns(Lead).order_by(*NEWEST_FIRST).limit(100)).all()
+        tab_filter(visible(db, user), tab, user).add_columns(Lead).order_by(*NEWEST_FIRST).limit(100)).all()
     selected = get_reply(db, id, user) if id else (rows[0][0] if rows else None)
 
     context = {"tab": tab, "tabs": TABS, "counts": counts, "rows": rows, "selected": selected,

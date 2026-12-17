@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.auth import current_user
 from app.db import get_db
 from app.models import Campaign, Lead, Template, User
+from app.services.access import campaign_condition, lead_condition
 from app.ui import NAV, render
 
 router = APIRouter()
@@ -36,8 +37,7 @@ def search(request: Request, q: str = "", db: Session = Depends(get_db), user: U
             func.lower(Lead.company).like(like, escape="\\"),
             func.lower(Lead.first_name + " " + Lead.last_name).like(like, escape="\\"),
         ))
-        if user.role == "sales":
-            leads = leads.where(Lead.owner_id == user.id)
+        leads = leads.where(lead_condition(user))
         groups.append(("Leads", [
             ("leads", (lead.first_name + " " + lead.last_name).strip() or lead.email,
              " · ".join(x for x in (lead.email, lead.company) if x), f"/leads/{lead.id}")
@@ -45,7 +45,8 @@ def search(request: Request, q: str = "", db: Session = Depends(get_db), user: U
         if user.role in ("admin", "manager"):
             groups.append(("Campaigns", [
                 ("campaigns", c.name, c.status.capitalize(), f"/campaigns/{c.id}")
-                for c in db.scalars(select(Campaign).where(func.lower(Campaign.name).like(like, escape="\\"))
+                for c in db.scalars(select(Campaign).where(func.lower(Campaign.name).like(like, escape="\\"),
+                                                           campaign_condition(user))
                                     .order_by(Campaign.id.desc()).limit(PER_GROUP))]))
             groups.append(("Templates", [
                 ("templates", t.name, (t.subject_variants or [""])[0], f"/templates/{t.id}")

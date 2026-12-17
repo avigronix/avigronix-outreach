@@ -16,7 +16,7 @@
 <div class="card">
   <div class="table-wrap">
   <table class="table">
-    <thead><tr><th>Sender</th><th>Type</th><th>Warm-up</th><th>Today's cap</th><th>Gap</th><th>DNS</th><th>Status</th></tr></thead>
+    <thead><tr><th>Sender</th><th>Type</th><th>Warm-up</th><th>Today's cap</th><th>Gap</th><th>DNS</th><th>Used by</th><th>Status</th></tr></thead>
     <tbody>
     {% for s in senders %}
       <tr>
@@ -30,6 +30,7 @@
           {% elif s.dns_ok %}<span class="badge badge-green">Pass</span>
           {% else %}<span class="badge badge-red">Problems</span>{% endif %}
         </td>
+        <td>{{ users[s.id]|join(', ') if users[s.id] else '—' }}<div class="muted-sm">+ admin</div></td>
         <td>
           {% set colors = {"active": "green", "paused": "amber", "disabled": "grey"} %}
           <span class="badge badge-{{ colors[s.status] }}">{{ s.status|capitalize }}</span>
@@ -37,7 +38,7 @@
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="7" class="muted">No senders yet. Add an SES sender or an SMTP mailbox.</td></tr>
+      <tr><td colspan="8" class="muted">No senders yet. Add an SES sender or an SMTP mailbox.</td></tr>
     {% endfor %}
     </tbody>
   </table>

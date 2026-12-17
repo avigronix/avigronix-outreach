@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 from app.auth import require_role, verify_csrf
 from app.config import settings
 from app.db import get_db
-from app.models import Sender, User, get_app_settings
+from app.models import Mailbox, Sender, SenderUser, User, get_app_settings
+from app.services.access import assigned_user_ids, set_users
 from app.services.audit import audit
 from app.services.crypto import encrypt_secret, unsubscribe_url
 from app.services.dns_check import check_sender_dns
@@ -36,6 +37,29 @@ def get_sender(db: Session, sender_id: int) -> Sender:
     return sender
 
 
+def access_context(db: Session, sender: Sender | None, form=None) -> dict:
+    """Users the admin can give this sender to (ticked = may use it in their campaigns), and the reply mailboxes
+    to suggest for Reply-To."""
+    team = db.scalars(select(User).where(User.is_active, User.role != "admin").order_by(User.name)).all()
+    if form is not None:
+        ticked = picked_users(db, form)
+    else:
+        ticked = assigned_user_ids(db, SenderUser, "sender_id", sender.id) if sender and sender.id else set()
+    return {"team": team, "user_ids": ticked,
+            "mailboxes": db.scalars(select(Mailbox.email).where(Mailbox.is_active).order_by(Mailbox.email)).all()}
+
+
+def default_reply_box(db: Session) -> str:
+    """Reply-To for a new SES sender: the first mailbox the tool reads."""
+    return db.scalar(select(Mailbox.email).where(Mailbox.is_active).order_by(Mailbox.id).limit(1)) \
+        or settings.reply_email
+
+
+def picked_users(db: Session, form) -> set[int]:
+    allowed = set(db.scalars(select(User.id).where(User.is_active, User.role != "admin")))
+    return {int(i) for i in form.getlist("user_ids") if str(i).isdigit() and int(i) in allowed}
+
+
 def as_int(value, default: int | None = None) -> int | None:
     value = str(value or "").strip()
     return int(value) if value.lstrip("-").isdigit() else default
@@ -53,7 +77,7 @@ def apply_form(db: Session, sender: Sender, form) -> str | None:
     if not from_name:
         return "From name is required (a person works best, e.g. 'Vikas from Avigronix')."
     reply_to = normalize_email(str(form.get("reply_to", ""))) or (
-        settings.reply_email if sender.type == "ses" and settings.reply_email else from_email)
+        default_reply_box(db) if sender.type == "ses" else "") or from_email
 
     default_cap, default_min, default_max = DEFAULTS[sender.type]
     daily_cap = as_int(form.get("daily_cap"), default_cap)
@@ -108,18 +132,23 @@ def show_typed(sender: Sender, form) -> None:
 @router.get("")
 def list_senders(request: Request, db: Session = Depends(get_db), admin: User = Depends(admin_only)):
     senders = db.scalars(select(Sender).order_by(Sender.type, Sender.from_email)).all()
-    return render(request, "senders/list.html", senders=senders, cap=effective_daily_cap, warmup_days=WARMUP_DAYS)
+    names = {u.id: u.name for u in db.scalars(select(User))}
+    users = {x.id: [names[uid] for uid in sorted(assigned_user_ids(db, SenderUser, "sender_id", x.id))]
+             for x in senders}
+    return render(request, "senders/list.html", senders=senders, cap=effective_daily_cap, warmup_days=WARMUP_DAYS,
+                  users=users)
 
 
 @router.get("/new")
-def new_sender(request: Request, type: str = "smtp", admin: User = Depends(admin_only)):
+def new_sender(request: Request, type: str = "smtp", db: Session = Depends(get_db), admin: User = Depends(admin_only)):
     if type not in DEFAULTS:
         raise HTTPException(status_code=400, detail="Unknown sender type.")
     cap, gap_min, gap_max = DEFAULTS[type]
     draft = Sender(type=type, daily_cap=cap, gap_min_sec=gap_min, gap_max_sec=gap_max, warmup_day=1,
                    smtp_port=465, imap_port=993, from_name="", from_email="",
-                   reply_to=settings.reply_email if type == "ses" else "")
-    return render(request, "senders/edit.html", s=draft, is_new=True, ses_ready=bool(settings.aws_access_key_id))
+                   reply_to=default_reply_box(db) if type == "ses" else "")
+    return render(request, "senders/edit.html", s=draft, is_new=True, ses_ready=bool(settings.aws_access_key_id),
+                  **access_context(db, None))
 
 
 @router.post("")
@@ -136,9 +165,10 @@ def create_sender(request: Request, form=Depends(form_data), db: Session = Depen
     if problem:
         show_typed(sender, form)
         return render(request, "senders/edit.html", 400, s=sender, is_new=True, error=problem,
-                      ses_ready=bool(settings.aws_access_key_id))
+                      ses_ready=bool(settings.aws_access_key_id), **access_context(db, None, form))
     db.add(sender)
     db.flush()
+    set_users(db, SenderUser, "sender_id", sender.id, picked_users(db, form))
     audit(db, request, admin, "sender_created", "sender", sender.id, email=sender.from_email, type=sender.type)
     db.commit()
     flash(request, f"Sender {sender.from_email} added. Run the DNS check and send a test next.")
@@ -151,7 +181,7 @@ def edit_sender(request: Request, sender_id: int, db: Session = Depends(get_db),
     return render(
         request, "senders/edit.html", s=sender, is_new=False, ses_ready=bool(settings.aws_access_key_id),
         cap=effective_daily_cap(sender), table_cap=warmup_cap(sender.type, sender.warmup_day),
-        warmup_days=WARMUP_DAYS,
+        warmup_days=WARMUP_DAYS, **access_context(db, sender),
     )
 
 
@@ -172,10 +202,12 @@ def save_sender(request: Request, sender_id: int, form=Depends(form_data), db: S
         with db.no_autoflush:  # the typed values must never reach the database
             return render(request, "senders/edit.html", 400, s=sender, is_new=False, error=problem,
                           ses_ready=bool(settings.aws_access_key_id), cap=cap, table_cap=table_cap,
-                          warmup_days=WARMUP_DAYS)
+                          warmup_days=WARMUP_DAYS, **access_context(db, sender, form))
+    user_ids = picked_users(db, form)
+    set_users(db, SenderUser, "sender_id", sender.id, user_ids)
     after = {k: getattr(sender, k) for k in before}
     audit(db, request, admin, "sender_updated", "sender", sender.id,
-          changes={k: [before[k], after[k]] for k in before if before[k] != after[k]})
+          changes={k: [before[k], after[k]] for k in before if before[k] != after[k]}, users=sorted(user_ids))
     db.commit()
     flash(request, "Sender saved.")
     return RedirectResponse(f"/senders/{sender.id}", status_code=303)

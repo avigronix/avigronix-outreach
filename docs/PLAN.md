@@ -346,6 +346,20 @@ Each phase ends with something you can run with `docker compose up -d` and test 
 - [x] SES fixes (4 Dec 2026): the From header keeps the sender's name (SES took it from a bare `FromEmailAddress`); SES rewrites Message-ID to `<provider id@email.amazonses.com>`, so that header is stored after sending (follow-ups and dashboard replies thread on it) and replies/bounces also match on the provider id (covers emails sent before this fix)
 - [x] Import page: "Download sample file" (`/imports/sample.csv`, every header auto-maps, plus one custom column) and a table of the columns we read, the header names we recognise and what each is used for
 
+### Phase 10 — User-based tool ✅ done (17 Dec 2026, waiting for Vikas's OK)
+Rules in one place: `app/services/access.py`. Decisions (17 Dec 2026): a lead stays one per email (another user's lead is skipped on import and reported); templates visible to all, edited only by their author or admin; old data belongs to whoever brought it in, unknown → admin only.
+- [x] Leads: a user sees leads they own or imported (migration 0013 `leads.created_by`, back-filled from the import's uploader; empty owners set to that uploader); assigning a lead to sales keeps it visible to the manager who imported it; admin sees all. List, detail, bulk actions, CSV export, search, template preview picker all follow this
+- [x] Imports: list/detail only for the uploader (admin: all, with an "Uploaded by" column); imported leads get owner + created_by = uploader; an email that is another user's lead is skipped as "Already a lead of another user"
+- [x] Campaigns: list/detail/edit/actions only for the creator (admin: all, with "by …"); a campaign only enrolls its creator's leads (admin's campaigns: all leads); tags on the form come from those leads
+- [x] Senders: admin ticks which users may use each sender (`sender_users`, back-filled from existing campaigns); campaign form and template test only offer those senders, and the server refuses others
+- [x] Mailboxes page (admin only, `mailboxes` + `mailbox_users`): reply mailboxes with encrypted app password, Test connection (IMAP + SMTP login only), on/off, last read / last error; the worker reads them every 3 min; REPLY_* in .env still works as a fallback; alert emails fall back to a mailbox with SMTP; dashboard replies BCC the sender's Reply-To mailbox
+- [x] Replies: own leads + assigned to me + unclaimed replies that arrived in a mailbox the admin gave me (replaces the all-sales shared pool)
+- [x] Dashboard/reports for a manager count only their campaigns and senders; team table admin only; Templates show the author, others get a read-only view with "Duplicate to edit"
+- [x] Fixed: template editor put HTML into the browser tab title
+- [x] Settings → Alerts (admin only, migration 0014 `settings.alert_emails`): one or more alert addresses, "Send alerts from" (any mailbox with SMTP, e.g. info@, used even when switched off for reading; `settings.alert_mailbox_id`) and a "Send a test alert" button; empty = ALERT_EMAIL from .env. Audit log and backups on the Settings page are admin only now
+- [x] Imports: Delete button (list, mapping page, status page) for imports that never finished: uploaded, waiting for confirmation, or failed. Removes the stored files; finished or running imports can't be deleted; leads a failed insert already added stay (link cleared). Manager deletes own, admin any
+- **You test:** create two managers; give a sender to one only; each imports a file and makes a campaign; log in as each and check they see only their own; add the Zoho mailbox on the Mailboxes page and press Test connection.
+
 ---
 
 ## 7. `.env` variables

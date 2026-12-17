@@ -74,9 +74,10 @@ def daily_sends(db: Session, now: datetime, cap_tz: str, days: int = 10, *where)
     return list(reversed(result))
 
 
-def campaign_rows(db: Session) -> list[dict]:
+def campaign_rows(db: Session, *where) -> list[dict]:
+    """`where`: e.g. access.campaign_condition(user), so a user only sees their own campaigns."""
     rows = []
-    for c in db.scalars(select(Campaign).where(Campaign.status != "draft").order_by(Campaign.id.desc())):
+    for c in db.scalars(select(Campaign).where(Campaign.status != "draft", *where).order_by(Campaign.id.desc())):
         stats = message_stats(db, Message.campaign_id == c.id)
         rows.append({
             "c": c,
@@ -88,9 +89,10 @@ def campaign_rows(db: Session) -> list[dict]:
     return rows
 
 
-def sender_rows(db: Session, now: datetime, cap_tz: str) -> list[dict]:
+def sender_rows(db: Session, now: datetime, cap_tz: str, *where) -> list[dict]:
     rows = []
-    for s in db.scalars(select(Sender).where(Sender.status != "disabled").order_by(Sender.type, Sender.from_email)):
+    for s in db.scalars(select(Sender).where(Sender.status != "disabled", *where)
+                        .order_by(Sender.type, Sender.from_email)):
         week = message_stats(db, Message.sender_id == s.id, Message.created_at >= now - timedelta(days=7))
         rows.append({"s": s, "today": sent_today(db, now, cap_tz, Message.sender_id == s.id),
                      "cap": effective_daily_cap(s), "week": week, "warmup_days": WARMUP_DAYS})
